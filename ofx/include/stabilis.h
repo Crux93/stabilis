@@ -73,6 +73,18 @@ int stabilis_grid(const StabilisClip* clip, int step, int* cols, int* rows);
 // start or past the end of the clip gets the map of the first or last one.
 int stabilis_map(const StabilisClip* clip, int frame, int step, float* out, size_t len);
 
+#if !defined(__APPLE__)
+// Text for the strip across the picture (ofx/shell/banner.h), drawn with a font that is built into
+// the engine: `title` bold and `size` pixels high, below it `message` in a regular font of
+// 0.8 × size. A "\n" starts a new line and long lines are wrapped between words. Keeps `margin`
+// free on the left and right and `pad` above and below. Writes how much of every pixel the ink
+// covers (0–255) to `coverage`, `width` bytes per row, top row first, without gaps; `len` must be
+// at least width × max_height. Returns the height that is needed, in rows. A longer text is cut off
+// at `max_height`. Returns 0 if nothing can be drawn.
+int stabilis_text_strip(const char* title, const char* message, int width, int max_height, double size, double margin,
+                        double pad, unsigned char* coverage, size_t len);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

@@ -24,6 +24,7 @@ struct WarpParams {
 };
 
 // Metal source of the same computation (compiled at runtime).
+#if defined(__APPLE__)
 extern const char* kStabilisWarpMetalSource;
 
 extern "C" bool stabilis_metal_warp(void* queue, void* src, void* dst, const float* map, size_t map_floats,
@@ -34,6 +35,7 @@ extern "C" bool stabilis_metal_copy(void* queue, void* src, void* dst, size_t ds
                                     size_t rows);
 // Copies `size` bytes into the image buffer `dst` at `offset` (the strip with text), after the work already queued.
 extern "C" bool stabilis_metal_overlay(void* queue, void* dst, size_t offset, const void* bytes, size_t size);
+#endif
 
 namespace stabilis {
 

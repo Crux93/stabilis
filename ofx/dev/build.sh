@@ -35,8 +35,9 @@ if ((probe)); then
     clang++ -std=c++17 "${flags[@]}" -c "$root/ofx/probe/probe.cpp" -o "$obj/probe.o"
     clang++ -std=c++17 -fobjc-arc "${flags[@]}" -c "$root/ofx/probe/metal_copy.mm" -o "$obj/metal_copy.o"
 fi
-clang++ -std=c++17 "${flags[@]}" -c "$root/ofx/shell/stabilis_plugin.cpp" -o "$obj/stabilis_plugin.o"
-clang++ -std=c++17 "${flags[@]}" -c "$root/ofx/shell/banner.cpp" -o "$obj/banner.o"
+for source in stabilis_plugin platform warp_cpu banner; do
+    clang++ -std=c++17 "${flags[@]}" -c "$root/ofx/shell/$source.cpp" -o "$obj/$source.o"
+done
 clang++ -std=c++17 -fobjc-arc "${flags[@]}" -c "$root/ofx/shell/warp_metal.mm" -o "$obj/warp_metal.o"
 clang++ -std=c++17 "${flags[@]}" -c "$here/bundle_main.cpp" -o "$obj/bundle_main.o"
 clang++ -bundle -mmacosx-version-min=14.0 -dead_strip \

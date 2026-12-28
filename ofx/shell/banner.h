@@ -21,7 +21,8 @@ struct Banner {
 };
 
 // Lays out `title` (bold) and `message` across a picture `width` × `picture_height`
-// pixels (at render scale) with CoreText. Empty if nothing could be drawn.
+// pixels (at render scale). Empty if nothing could be drawn. Two versions: banner.cpp uses
+// CoreText on macOS, banner_engine.cpp the engine's own text everywhere else.
 Banner make_banner(BannerStyle style, int width, int picture_height, size_t row_bytes, const std::string& title,
                    const std::string& message);
 

@@ -78,13 +78,14 @@ for arch in arm64 x86_64; do
         "$cargo" build --release --locked -p stabilis-ffi --target "$target"
     obj="$out/obj/$arch"
     mkdir -p "$obj"
-    clang++ -arch "$arch" -std=c++17 "${flags[@]}" -c "$root/ofx/shell/stabilis_plugin.cpp" -o "$obj/stabilis_plugin.o"
-    clang++ -arch "$arch" -std=c++17 "${flags[@]}" -c "$root/ofx/shell/banner.cpp" -o "$obj/banner.o"
+    for source in stabilis_plugin platform warp_cpu banner; do
+        clang++ -arch "$arch" -std=c++17 "${flags[@]}" -c "$root/ofx/shell/$source.cpp" -o "$obj/$source.o"
+    done
     clang++ -arch "$arch" -std=c++17 -fobjc-arc "${flags[@]}" -c "$root/ofx/shell/warp_metal.mm" -o "$obj/warp_metal.o"
     # Export only the two OpenFX entry points, so the engine's symbols stay private and get stripped
     clang++ -arch "$arch" -bundle -mmacosx-version-min=14.0 -dead_strip -o "$obj/Stabilis.ofx" \
         -Wl,-exported_symbol,_OfxGetNumberOfPlugins -Wl,-exported_symbol,_OfxGetPlugin \
-        "$obj/stabilis_plugin.o" "$obj/banner.o" "$obj/warp_metal.o" \
+        "$obj"/*.o \
         "${CARGO_TARGET_DIR:-$root/target}/$target/release/libstabilis.a" \
         -framework Metal -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework CoreText \
         -lc -lm

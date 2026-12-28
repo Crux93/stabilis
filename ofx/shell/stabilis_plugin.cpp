@@ -44,23 +44,23 @@
 #include <utility>
 #include <vector>
 
-#include <dispatch/dispatch.h>
-#include <sys/stat.h>
-#include <sys/sysctl.h>
-
 #include "banner.h"
 #include "ofxCore.h"
 #include "ofxGPURender.h"
 #include "ofxImageEffect.h"
+#include "platform.h"
 #include "resolve_ext.h"
 #include "stabilis.h"
 #include "warp.h"
+#include "warp_cpu.h"
 
 #ifndef STABILIS_COMMIT
 #define STABILIS_COMMIT "development build"
 #endif
 
 namespace {
+
+namespace platform = stabilis::platform;
 
 constexpr const char* kPluginId = "io.github.hocide.stabilis";
 constexpr int kGridStep = 16;
@@ -79,27 +79,25 @@ std::mutex g_log_mutex;
 void log_line(const char* fmt, ...) {
     std::lock_guard<std::mutex> lock(g_log_mutex);
     static FILE* file = [] {
-        const char* home = getenv("HOME");
-        std::string dir = std::string(home ? home : "/tmp") + "/Library/Logs/Stabilis";
-        mkdir(dir.c_str(), 0755);
-        const std::string path = dir + "/stabilis.log";
+        const std::string folder = platform::log_folder();
+        if (folder.empty()) return static_cast<FILE*>(nullptr);
+        const std::string path = folder + "/stabilis.log";
         // Keep the log fit to send: a long one moves aside once per session, and so does
         // one from a test version before 0.2.0 (no timestamps, whole paths of the clips)
-        struct stat st {};
-        bool aside = stat(path.c_str(), &st) == 0 && st.st_size > 4 * 1024 * 1024;
-        if (FILE* old = fopen(path.c_str(), "r")) {
+        bool aside = platform::file_stamp(path).size > 4 * 1024 * 1024;
+        if (FILE* old = platform::open_file(path, "r")) {
             const int first = fgetc(old);
             aside = aside || (first != EOF && !isdigit(first));
             fclose(old);
         }
-        if (aside) rename(path.c_str(), (dir + "/stabilis.old.log").c_str());
-        return fopen(path.c_str(), "a");
+        if (aside) platform::move_file(path, folder + "/stabilis.old.log");
+        return platform::open_file(path, "a");
     }();
     if (!file) return;
     const time_t now = time(nullptr);
     struct tm local {};
     char stamp[32] = "";
-    if (localtime_r(&now, &local)) strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", &local);
+    if (platform::local_time(now, &local)) strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", &local);
     fprintf(file, "%s  ", stamp);
     va_list args;
     va_start(args, fmt);
@@ -278,7 +276,9 @@ OfxStatus describe(OfxImageEffectHandle effect) {
     g_prop->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 0);
     g_prop->propSetInt(props, kOfxImageEffectPropTemporalClipAccess, 0, 0);
     g_prop->propSetString(props, kResolvePropNoSpatialAwareness, 0, "false");
+#if defined(__APPLE__)
     g_prop->propSetString(props, kOfxImageEffectPropMetalRenderSupported, 0, "true");
+#endif
     return kOfxStatOK;
 }
 
@@ -440,7 +440,7 @@ ImageInfo image_info(OfxPropertySetHandle h) {
 
 // The file's name without its folders: the log is meant to be sent to others.
 std::string file_name(const std::string& path) {
-    const size_t slash = path.find_last_of('/');
+    const size_t slash = path.find_last_of("/\\");
     return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
@@ -448,13 +448,11 @@ std::string file_name(const std::string& path) {
 // `stamp` is the ranges file version the clip depends on (0 if it does not).
 const StabilisClip* clip_for(Instance* inst, const std::string& path, const StabilisParams& params, long long stamp) {
     // Another file may appear at the same path (the next card's C0001.MP4)
-    struct stat st {};
-    const bool there = stat(path.c_str(), &st) == 0;
+    const platform::FileStamp file = platform::file_stamp(path);
     char settings[256];
-    snprintf(settings, sizeof settings, "|%lld|%lld.%09ld|%.6f|%.6f|%.6f|%.0f|%.0f|%d|%d|%.6f|%lld",
-             there ? (long long)st.st_size : -1LL, (long long)st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec,
-             params.smoothing_s, params.max_zoom, params.fps, params.video_width, params.video_height,
-             params.first_frame, params.last_frame, params.focal_length_mm, stamp);
+    snprintf(settings, sizeof settings, "|%lld|%lld|%.6f|%.6f|%.6f|%.0f|%.0f|%d|%d|%.6f|%lld", file.size,
+             file.modified_ns, params.smoothing_s, params.max_zoom, params.fps, params.video_width,
+             params.video_height, params.first_frame, params.last_frame, params.focal_length_mm, stamp);
     const std::string key = path + settings;
     const auto now = Clock::now();
     if (inst->key == key) {
@@ -567,6 +565,7 @@ void copy_cpu(const ImageInfo& src, const ImageInfo& dst) {
     }
 }
 
+#if defined(__APPLE__)
 bool copy_metal(void* queue, const ImageInfo& src, const ImageInfo& dst) {
     const Overlap o = overlap_of(src, dst);
     const size_t size = (size_t)(dst.bounds.y2 - dst.bounds.y1) * dst.row_bytes;
@@ -575,29 +574,17 @@ bool copy_metal(void* queue, const ImageInfo& src, const ImageInfo& dst) {
                                offset_in(dst, o.x1, o.y1), src.row_bytes, dst.row_bytes, (size_t)(o.x2 - o.x1) * 16,
                                o.y2 - o.y1);
 }
-
-void warp_cpu(const ImageInfo& src, const ImageInfo& dst, const WarpParams& wp, const float* map) {
-    // The host does not split frames for us (HostFrameThreading 0): rows go to all cores
-    const float* src_px = static_cast<const float*>(src.data);
-    char* dst_px = static_cast<char*>(dst.data);
-    const int dst_row_bytes = dst.row_bytes;
-    dispatch_apply((size_t)wp.height, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t y) {
-        float* row = reinterpret_cast<float*>(dst_px + y * dst_row_bytes);
-        for (int x = 0; x < wp.width; ++x) {
-            float sx, sy;
-            stabilis::source_position(wp, map, x, (int)y, &sx, &sy);
-            stabilis::sample_rgba(src_px, wp, sx, sy, row + 4 * x);
-        }
-    });
-}
+#endif
 
 OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle in_args) {
     double time = 0.0;
     g_prop->propGetDouble(in_args, kOfxPropTime, 0, &time);
+#if defined(__APPLE__)
     int metal = 0;
     g_prop->propGetInt(in_args, kOfxImageEffectPropMetalEnabled, 0, &metal);
     void* queue = nullptr;
     g_prop->propGetPointer(in_args, kOfxImageEffectPropMetalCommandQueue, 0, &queue);
+#endif
     double scale[2] = {1.0, 1.0};
     g_prop->propGetDoubleN(in_args, kOfxImageEffectPropRenderScale, 2, scale);
     int src_frame = 0;
@@ -693,12 +680,14 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle in_args) {
                         (float)scale[0], (float)scale[1], (float)params.video_height};
     }
 
+#if defined(__APPLE__)
     bool warped = false;
     if (metal && !map.empty()) {
         const char* err = nullptr;
         warped = stabilis_metal_warp(queue, src.data, dst.data, map.data(), map.size(), &wp, &err);
         if (!warped) refused = std::string("The graphics processor could not do the work (") + (err ? err : "?") + ").";
     }
+#endif
     if (inst && !refused.empty()) {
         std::lock_guard<std::mutex> lock(inst->mutex);
         if (inst->refusal != refused) log_line("not stabilized: %s: %s", file_name(path).c_str(), refused.c_str());
@@ -719,18 +708,21 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle in_args) {
     const size_t banner_offset = banner ? (size_t)(height - banner->height) * dst.row_bytes : 0;
     const size_t banner_bytes = banner ? (size_t)banner->height * banner->row_bytes : 0;
 
+#if defined(__APPLE__)
     if (metal) {
         if (!warped && !copy_metal(queue, src, dst)) return kOfxStatFailed;
         if (banner && !stabilis_metal_overlay(queue, dst.data, banner_offset, banner->pixels.data(), banner_bytes))
             log_line("Metal banner failed");
         return kOfxStatOK;
     }
+#endif
 
     if (!src.ok || !dst.ok) return kOfxStatErrUnsupported;
     if (map.empty()) {
         copy_cpu(src, dst);
     } else {
-        warp_cpu(src, dst, wp, map.data());
+        // The host does not split frames for us (HostFrameThreading 0): the rows go to all cores
+        stabilis::warp_cpu(static_cast<const float*>(src.data), static_cast<float*>(dst.data), wp, map.data());
     }
     if (banner) memcpy(static_cast<char*>(dst.data) + banner_offset, banner->pixels.data(), banner_bytes);
     return kOfxStatOK;
@@ -744,16 +736,8 @@ void log_session() {
         g_prop->propGetString(g_host->host, kOfxPropName, 0, &host);
         g_prop->propGetString(g_host->host, kOfxPropVersionLabel, 0, &host_version);
     }
-    char system[64] = "?";
-    size_t size = sizeof system;
-    sysctlbyname("kern.osproductversion", system, &size, nullptr, 0);
-#if defined(__arm64__)
-    const char* processor = "Apple silicon";
-#else
-    const char* processor = "Intel";
-#endif
-    log_line("---- Stabilis %s (%s), host %s %s, macOS %s, %s ----", stabilis_version(), STABILIS_COMMIT,
-             host ? host : "?", host_version ? host_version : "", system, processor);
+    log_line("---- Stabilis %s (%s), host %s %s, %s ----", stabilis_version(), STABILIS_COMMIT, host ? host : "?",
+             host_version ? host_version : "", platform::system_name().c_str());
 }
 
 OfxStatus dispatch_action(const char* action, const void* handle, OfxPropertySetHandle in_args) {
@@ -833,8 +817,6 @@ void stabilis::log_message(const char* text) { log_line("%s", text); }
 OfxPlugin* stabilis_main_plugin() { return plugin(); }
 
 #ifndef STABILIS_DEV_BUNDLE
-extern "C" __attribute__((visibility("default"))) int OfxGetNumberOfPlugins(void) { return 1; }
-extern "C" __attribute__((visibility("default"))) OfxPlugin* OfxGetPlugin(int nth) {
-    return nth == 0 ? plugin() : nullptr;
-}
+STABILIS_EXPORT int OfxGetNumberOfPlugins(void) { return 1; }
+STABILIS_EXPORT OfxPlugin* OfxGetPlugin(int nth) { return nth == 0 ? plugin() : nullptr; }
 #endif
