@@ -21,12 +21,25 @@ typedef struct StabilisParams {
     double fps;           // frame rate the host reports; used only if the file records none
     double video_width;   // recorded frame size, pixels
     double video_height;
-    int first_frame;      // file frames (inclusive) the framing and crop are chosen for,
-    int last_frame;       // usually the clip's in/out; negative = start/end of the file.
-                          // Both negative: the timeline ranges file decides (whole file if absent)
+    int first_frame;      // file frames (inclusive) the framing and crop are chosen for;
+    int last_frame;       // negative = start/end of the file. Both negative: the parts that the
+                          // timeline ranges file lists and the one in StabilisUse, or the whole
+                          // file if neither is known
     double focal_length_mm;  // focal length for a lens that records none (no electronic contacts);
                              // 0 = none. A focal length recorded in the file always wins
 } StabilisParams;
+
+// What the host says in one render call about the part of the clip that is on the timeline.
+// All times are in its unit, which is not the file frame if the frame rate or the speed differs.
+typedef struct StabilisUse {
+    double time;    // the rendered frame
+    double first;   // first and last frame of the clip that are used
+    double last;
+    double start;   // frame range of the source clip: the whole file
+    double end;
+    int src_frame;  // the file frame shown at `time`. Negative if the host does not say: then the
+                    // time counts file frames from `start` (Resolve's Fusion page)
+} StabilisUse;
 
 const char* stabilis_version(void);
 
@@ -36,7 +49,12 @@ const char* stabilis_last_error(void);
 int stabilis_last_error_code(void);
 
 // Opens (or takes from the cache) a clip and its stabilized path. NULL on failure.
-const StabilisClip* stabilis_open(const char* path, const StabilisParams* params);
+// `used` is NULL if the host says nothing about the used part.
+const StabilisClip* stabilis_open(const char* path, const StabilisParams* params, const StabilisUse* used);
+// Whether the crop of a clip that was opened with `used` still fits what the host says in another
+// render call. If not (0), open the clip again with it: the frame is used, but the crop was not
+// chosen for it. This happens when the first frame could not tell how the clip plays.
+int stabilis_covers(const StabilisClip* clip, const StabilisUse* used);
 void stabilis_close(const StabilisClip* clip);
 
 int stabilis_frame_count(const StabilisClip* clip);

@@ -15,7 +15,8 @@
 // memory (CPU path only: OpenFX allows it for no other).
 // Then the strips at the top of the picture: the clip info, and the red one for
 // a frame that is not in the file, a vertical timeline and a missing file, and
-// what the Inspector shows as the recorded focal length on the way. Then the
+// what the Inspector shows as the recorded focal length on the way. Then clips
+// of which only a part is on the timeline, reported as Resolve does it, and the
 // same clip under a path with spaces and letters outside ASCII.
 // Before all this it opens the plugin, asks what is in it and closes it again, as
 // the helper program of Resolve on Linux does. At the end it unloads the plugin.
@@ -52,6 +53,7 @@
 #include "ofxCore.h"
 #include "ofxGPURender.h"
 #include "ofxImageEffect.h"
+#include "ofxTimeLine.h"
 #include "platform.h"
 #include "resolve_ext.h"
 #include "stabilis.h"
@@ -278,6 +280,18 @@ OfxStatus paramSetValue(OfxParamHandle h, ...) {
 }
 OfxStatus paramGetValueAtTime(OfxParamHandle h, OfxTime time, ...) { va_list a; va_start(a, time); OfxStatus s = paramValue(h, a); va_end(a); return s; }
 
+// The part of the clip that is on the timeline, in the time of the render calls. Null: not known.
+const double* g_bounds = nullptr;
+OfxStatus getTime(void*, double*) { return kOfxStatErrValue; }
+OfxStatus gotoTime(void*, double) { return kOfxStatErrUnsupported; }
+OfxStatus getTimeBounds(void*, double* first, double* last) {
+    if (!g_bounds) return kOfxStatFailed;
+    *first = g_bounds[0];
+    *last = g_bounds[1];
+    return kOfxStatOK;
+}
+
+OfxTimeLineSuiteV1 g_timeline_suite{getTime, gotoTime, getTimeBounds};
 OfxPropertySuiteV1 g_prop_suite;
 OfxImageEffectSuiteV1 g_effect_suite;
 OfxParameterSuiteV1 g_param_suite;
@@ -288,6 +302,7 @@ const void* fetchSuite(OfxPropertySetHandle, const char* name, int version) {
     if (!strcmp(name, kOfxPropertySuite)) return &g_prop_suite;
     if (!strcmp(name, kOfxImageEffectSuite)) return &g_effect_suite;
     if (!strcmp(name, kOfxParameterSuite)) return &g_param_suite;
+    if (!strcmp(name, kOfxTimeLineSuite)) return &g_timeline_suite;
     return nullptr;
 }
 
@@ -423,8 +438,17 @@ double seconds_since(std::chrono::steady_clock::time_point start) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
 
+// The file frame to show and the time at which the timeline shows it.
+struct Moment {
+    int frame;
+    double time;
+    bool fusion = false;  // the plugin is told the time only
+    Moment(int f) : frame(f), time(f) {}
+    Moment(int f, double t, bool on_fusion = false) : frame(f), time(t), fusion(on_fusion) {}
+};
+
 // Renders one frame through every path; the frame comes as SrcFrame, as on the Edit and Color pages.
-Pictures render(Host& host, int frame, const PictureSize& size) {
+Pictures render(Host& host, const Moment& moment, const PictureSize& size) {
     Pictures p{size, {}, {}, {}, false};
     p.in.assign(size.floats(), -7.0f);
     for (int y = 0; y < size.h; ++y)
@@ -436,8 +460,8 @@ Pictures render(Host& host, int frame, const PictureSize& size) {
 
     PropSet args;
     OfxPropertySetHandle a = reinterpret_cast<OfxPropertySetHandle>(&args);
-    propSetDouble(a, kOfxPropTime, 0, frame);
-    propSetInt(a, kResolvePropSrcFrame, 0, frame);
+    propSetDouble(a, kOfxPropTime, 0, moment.time);
+    if (!moment.fusion) propSetInt(a, kResolvePropSrcFrame, 0, moment.frame);
     const int window[4] = {0, 0, size.w, size.h};
     propSetIntN(a, kOfxImageEffectPropRenderWindow, 4, window);
     const double scale[2] = {size.sx, size.sy};
@@ -666,7 +690,7 @@ int run(const std::vector<std::string>& args) {
 
     // Expected positions from the engine, at every output pixel centre
     StabilisParams params{0.5, 1.3, 25.0, (double)W, (double)H, -1, -1, focal_mm};
-    const StabilisClip* clip = stabilis_open(args[2].c_str(), &params);
+    const StabilisClip* clip = stabilis_open(args[2].c_str(), &params, nullptr);
     const std::string refusal = clip ? "" : stabilis_last_error();
     const char* focal_length = stabilis_recorded_focal_length(args[2].c_str());
     const bool recorded = focal_length && *focal_length;
@@ -766,6 +790,47 @@ int run(const std::vector<std::string>& args) {
     check(check_strip("missing", p, nullptr));
     check(host.shows_focal_length(unread, true));
     check_placed(late, plain);
+
+    // Only ten frames of the clip are on the timeline. The picture must be the one for the frames
+    // that the engine then chooses the crop for: these and half a second around them. The frame
+    // must be far enough from both ends of the file for all cases
+    host.set_file(clip_path);
+    const int file_frames = stabilis_frame_count(clip);
+    const int first = frame - 4, last = frame + 5, margin = (int)std::lround(stabilis_fps(clip) / 2);
+    const auto part = [&](const char* name, const Moment& moment, double start, double end, double from, double to,
+                          bool known) {
+        printf("%s\n", name);
+        const double range[2] = {start, end}, bounds[2] = {from, to};
+        propSetDoubleN(
+            reinterpret_cast<OfxPropertySetHandle>(&host.effect.clips[kOfxImageEffectSimpleSourceClipName].props),
+            kOfxImageEffectPropFrameRange, 2, range);
+        g_bounds = bounds;
+        StabilisParams set = params;
+        if (known) {
+            set.first_frame = std::max(first - margin, 0);
+            set.last_frame = last + margin;
+        }
+        const StabilisClip* expected = stabilis_open(args[2].c_str(), &set, nullptr);
+        std::vector<float> map(exact.size());
+        stabilis_map(expected, moment.frame, 1, map.data(), map.size());
+        printf("  zoom %.4f for %d of %d frames\n", stabilis_zoom(expected), stabilis_analysis_frames(expected),
+               file_frames);
+        stabilis_close(expected);
+        check(check_warp(render(host, moment, full), map, cols, W, H));
+        g_bounds = nullptr;
+    };
+    if (first >= 2 && last + 2 < file_frames) {
+        const double n = file_frames;
+        part("a part of the clip", frame, 0, n - 1, first, last, true);
+        part("the same at half speed", {frame, 2.0 * frame}, 0, 2 * n - 1, 2.0 * first, 2.0 * last, true);
+        part("backwards", {frame, n - 1 - frame}, 0, n - 1, n - 1 - last, n - 1 - first, true);
+        part("on the Fusion page", {frame, (double)(frame - first), true}, -first, n - first, 0, last - first, true);
+        part("the speed changes during the clip", {frame, frame + 20.0}, 0, n - 1, first, last + 20.0, false);
+    } else {
+        printf("too close to an end of the file for the parts of the clip\n");
+    }
+    propReset(reinterpret_cast<OfxPropertySetHandle>(&host.effect.clips[kOfxImageEffectSimpleSourceClipName].props),
+              kOfxImageEffectPropFrameRange);
     stabilis_close(clip);
     return finish(plain, "");
 }

@@ -22,14 +22,16 @@ use stabilis_sony::{
     FreeMemory, ReadError, SonyClip, SonyModel, SonyOptions, free_memory, read_clip, summarize,
 };
 
-use info::ClipInfo;
+use info::{ClipInfo, Source};
 use memo::Memo;
+use used::{Findings, StabilisUse};
 
 mod info;
 mod memo;
 mod ranges;
 #[cfg(any(test, not(target_os = "macos")))]
 mod text;
+mod used;
 
 /// Status codes returned by the exports.
 pub const STABILIS_OK: c_int = 0;
@@ -98,9 +100,8 @@ pub struct StabilisParams {
     pub video_width: f64,
     pub video_height: f64,
     /// First and last file frame (inclusive) the framing and crop are chosen
-    /// for, usually the clip's in and out points; negative means the start or
-    /// the end of the file. When both are negative, the timeline ranges file
-    /// (see `ranges`) decides, and the whole file is used if it has no entry.
+    /// for; negative means the start or the end of the file. When both are
+    /// negative, the used frames are found out (see `analysis_ranges`).
     pub first_frame: c_int,
     pub last_frame: c_int,
     /// Focal length (mm) for a lens that records none (no electronic contacts);
@@ -244,8 +245,8 @@ fn guarded<T>(fallback: T, f: impl FnOnce() -> Result<T, Error>) -> T {
 
 /// File version, picture size and the focal length for a lens that records none.
 type AnalysisKey = (FileId, [u64; 3]);
-/// Analysis, settings, explicit range and the recorded timeline ranges.
-type PlanKey = (AnalysisKey, [u64; 3], [c_int; 2], Vec<(usize, usize)>);
+/// Analysis, settings, the frames the crop is chosen for and where they come from.
+type PlanKey = (AnalysisKey, [u64; 3], Vec<Range<usize>>, Source);
 
 fn analyses() -> &'static Memo<AnalysisKey, Analysis, Error> {
     static CACHE: OnceLock<Memo<AnalysisKey, Analysis, Error>> = OnceLock::new();
@@ -376,7 +377,12 @@ fn analyse(file: &FileId, params: &StabilisParams) -> Result<Analysis, Error> {
     })
 }
 
-fn open(path: &str, params: &StabilisParams) -> Result<Arc<StabilisClip>, Error> {
+fn open(
+    path: &str,
+    params: &StabilisParams,
+    used: Option<&StabilisUse>,
+) -> Result<Arc<StabilisClip>, Error> {
+    static USED: Findings<FileId> = Findings::new();
     let params = params.checked()?;
     let file = FileId::of(path)?;
     let known = known_files().get(&file).cloned();
@@ -400,32 +406,32 @@ fn open(path: &str, params: &StabilisParams) -> Result<Arc<StabilisClip>, Error>
     ranges::touch();
     let analysis = analysis?;
     remember(&analysis_key.0, &analysis.known); // the analysis may be older than the list
+    let fps = analysis
+        .fps
+        .filter(|f| f.is_finite() && *f > 0.0)
+        .or(Some(params.fps).filter(|&f| f > 0.0))
+        .ok_or("The frame rate of this clip is unknown.")?;
+    let count = analysis.model.frame_count();
+    let margin = (fps * 0.5).round() as usize;
+    let on_timeline = used
+        .filter(|_| automatic)
+        .and_then(|used| USED.used_frames(&analysis_key.0, used, count, margin));
+    let (frames, source) = analysis_ranges(&params, count, margin, &recorded, on_timeline);
     let key = (
         analysis_key,
         [params.smoothing_s, params.max_zoom, params.fps].map(f64::to_bits),
-        [params.first_frame, params.last_frame],
-        recorded,
+        frames,
+        source,
     );
     plans().get(&key, || {
-        let fps = analysis
-            .fps
-            .filter(|f| f.is_finite() && *f > 0.0)
-            .or(Some(params.fps).filter(|&f| f > 0.0))
-            .ok_or("The frame rate of this clip is unknown.")?;
         let path_params = PathParams {
             sigma_s: params.smoothing_s,
             max_zoom: params.max_zoom,
             fps,
             keep_above_hz: analysis.keep_above_hz,
         };
-        let count = analysis.model.frame_count();
-        let frames = analysis_ranges(&params, fps, count, &key.3);
+        let frames = key.2.clone();
         let plan = plan(&analysis.model, &path_params, &frames);
-        let source = match (automatic, key.3.is_empty()) {
-            (true, true) => info::Source::WholeFile,
-            (true, false) => info::Source::Timeline,
-            (false, _) => info::Source::Set,
-        };
         Ok(StabilisClip {
             description: c_string(&analysis.info.describe(
                 &plan,
@@ -453,23 +459,50 @@ fn analysis_range(params: &StabilisParams, n: usize) -> Range<usize> {
     if end < first { 0..n } else { first..end + 1 }
 }
 
-/// Frames the crop is chosen for: with no explicit range, the recorded
-/// timeline ranges widened by half a second (transitions, small trims), else
-/// the explicit or whole-file range.
+/// Frames the crop is chosen for in a file of `n` frames, and where they come from. A range that
+/// was set wins. Otherwise:
+///
+/// - `recorded`, all pieces of the file in the timeline ranges file, so that every piece gets the
+///   same crop;
+/// - with `used`, the part of this clip that is on the timeline according to the host, if the
+///   ranges file does not have it (it was not written since the clip was trimmed, or does not see
+///   the clip) or has nothing about this file;
+/// - the whole file if neither is known.
+///
+/// Both are widened by `margin` frames for transitions and small trims.
 fn analysis_ranges(
     params: &StabilisParams,
-    fps: f64,
     n: usize,
+    margin: usize,
     recorded: &[(usize, usize)],
-) -> Vec<Range<usize>> {
-    if params.first_frame < 0 && params.last_frame < 0 {
-        let margin = (fps * 0.5).round().max(0.0) as usize;
-        let widened = ranges::widened(recorded, margin, n);
-        if !widened.is_empty() {
-            return widened;
-        }
+    used: Option<(usize, usize)>,
+) -> (Vec<Range<usize>>, Source) {
+    if params.first_frame >= 0 || params.last_frame >= 0 {
+        return (vec![analysis_range(params, n)], Source::Set);
     }
-    vec![analysis_range(params, n)]
+    let on_timelines = ranges::widened(recorded, margin, n);
+    let source = if on_timelines.is_empty() {
+        Source::Clip
+    } else {
+        Source::Timeline
+    };
+    // Its own bounds are left out when the file has them, because the two may differ by a frame:
+    // then the pieces of one shot would get slightly different crops
+    let missing = used.filter(|&(first, last)| {
+        !on_timelines
+            .iter()
+            .any(|r| r.start <= first && last < r.end)
+    });
+    let frames = match missing {
+        Some(piece) => ranges::widened(&[recorded, &[piece]].concat(), margin, n),
+        None => on_timelines,
+    };
+    if frames.is_empty() {
+        let whole = 0..n;
+        (vec![whole], Source::WholeFile)
+    } else {
+        (frames, source)
+    }
 }
 
 /// Library version as a NUL-terminated UTF-8 string with static lifetime.
@@ -491,15 +524,19 @@ pub extern "C" fn stabilis_last_error_code() -> c_int {
     LAST_ERROR.with(|e| e.borrow().0)
 }
 
-/// Opens (or takes from the cache) a clip and its stabilized path.
+/// Opens (or takes from the cache) a clip and its stabilized path. `used` is what the host says in
+/// the current render call about the part of the clip that is on the timeline, NULL if it says
+/// nothing; it does not matter when a range is set in `params`.
 /// Returns NULL on failure; see `stabilis_last_error`.
 ///
 /// # Safety
-/// `path` must be a NUL-terminated UTF-8 string and `params` a valid pointer.
+/// `path` must be a NUL-terminated UTF-8 string, `params` a valid pointer and `used` a valid
+/// pointer or NULL.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn stabilis_open(
     path: *const c_char,
     params: *const StabilisParams,
+    used: *const StabilisUse,
 ) -> *const StabilisClip {
     guarded(std::ptr::null(), || {
         if path.is_null() || params.is_null() {
@@ -509,8 +546,37 @@ pub unsafe extern "C" fn stabilis_open(
             .to_str()
             .map_err(|_| NOT_UTF8)?;
         let params = unsafe { *params };
-        Ok(Arc::into_raw(open(path, &params)?))
+        let used = unsafe { used.as_ref() };
+        Ok(Arc::into_raw(open(path, &params, used)?))
     })
+}
+
+/// Whether the crop of a clip that was opened with `used` still fits what the host says in another
+/// render call. If not (0), open the clip again with it: the frame is used, but the crop was not
+/// chosen for it. This happens when the first frame could not tell how the clip plays.
+///
+/// # Safety
+/// `clip` must be a live handle and `used` a valid pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn stabilis_covers(
+    clip: *const StabilisClip,
+    used: *const StabilisUse,
+) -> c_int {
+    if clip.is_null() || used.is_null() {
+        return 1;
+    }
+    let (clip, used) = unsafe { (&*clip, &*used) };
+    // Resolve may name frames shortly after the end; they are shown like the last one
+    let end = clip.analysis.model.frame_count();
+    let spans = clip.ranges.iter().map(|r| {
+        let last = if r.end >= end {
+            f64::INFINITY
+        } else {
+            r.end as f64 - 1.0
+        };
+        (r.start as f64, last)
+    });
+    c_int::from(!used.is_missing_from(spans))
 }
 
 /// Releases a handle from `stabilis_open`.
@@ -728,7 +794,8 @@ mod tests {
     }
 
     #[test]
-    fn automatic_ranges_come_from_the_timeline_with_margins() {
+    #[expect(clippy::single_range_in_vec_init)]
+    fn the_crop_is_chosen_for_the_used_frames_that_are_known() {
         let with = |first_frame, last_frame| StabilisParams {
             smoothing_s: 0.5,
             max_zoom: 1.3,
@@ -739,21 +806,47 @@ mod tests {
             last_frame,
             focal_length_mm: 0.0,
         };
+        let automatic = |recorded: &[(usize, usize)], used| {
+            analysis_ranges(&with(-1, -1), 876, 13, recorded, used)
+        };
         let recorded = [(300, 599), (700, 760)];
+        let pieces = vec![287..613, 687..774];
+        // the ranges file alone, the host alone, neither
         assert_eq!(
-            analysis_ranges(&with(-1, -1), 25.0, 876, &recorded),
-            vec![287..613, 687..774] // half a second at 25p rounds to 13 frames
-        );
-        assert_eq!(analysis_ranges(&with(-1, -1), 25.0, 876, &[]), vec![0..876]);
-        // an explicit range wins over the recorded one
-        assert_eq!(
-            analysis_ranges(&with(0, -1), 25.0, 876, &recorded),
-            vec![0..876]
+            automatic(&recorded, None),
+            (pieces.clone(), Source::Timeline)
         );
         assert_eq!(
-            analysis_ranges(&with(100, 200), 25.0, 876, &recorded),
-            vec![100..201]
+            automatic(&[], Some((100, 198))),
+            (vec![87..212], Source::Clip)
         );
+        assert_eq!(automatic(&[], None), (vec![0..876], Source::WholeFile));
+        // a clip that the file has gets the crop of all pieces, also when the two differ by a little
+        for used in [(700, 760), (698, 761), (400, 420), (287, 612)] {
+            let chosen = automatic(&recorded, Some(used));
+            assert_eq!(chosen, (pieces.clone(), Source::Timeline), "{used:?}");
+        }
+        // one that it does not have is added
+        assert_eq!(
+            automatic(&recorded, Some((620, 760))),
+            (vec![287..774], Source::Timeline)
+        );
+        assert_eq!(
+            automatic(&recorded, Some((0, 20))),
+            (vec![0..34, 287..613, 687..774], Source::Timeline)
+        );
+        // an entry of another version of the file, which was longer
+        assert_eq!(
+            automatic(&[(900, 950)], Some((100, 198))),
+            (vec![87..212], Source::Clip)
+        );
+        // a range that was set wins
+        for (first, last, expected) in [(0, -1, 0..876), (100, 200, 100..201)] {
+            assert_eq!(
+                analysis_ranges(&with(first, last), 876, 13, &recorded, Some((620, 760))),
+                (vec![expected], Source::Set)
+            );
+        }
     }
 
     #[test]
@@ -769,7 +862,7 @@ mod tests {
             focal_length_mm: 0.0,
         };
         let path = CString::new("/nonexistent/clip.mp4").unwrap();
-        let h = unsafe { stabilis_open(path.as_ptr(), &params) };
+        let h = unsafe { stabilis_open(path.as_ptr(), &params, std::ptr::null()) };
         assert!(h.is_null());
         let err = unsafe { CStr::from_ptr(stabilis_last_error()) }.to_string_lossy();
         assert!(err.contains("cannot be found"), "{err}");

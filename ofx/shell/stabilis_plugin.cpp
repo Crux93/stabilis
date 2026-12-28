@@ -15,12 +15,13 @@
 // hand over the timeline-sized picture after the Inspector transform, so the
 // clip must not be zoomed or moved there, and the timeline must have the clip's
 // aspect ratio (the engine refuses others).
-// The crop is chosen for the file frames range_start…range_end (the Stabilis
-// script links them to the clip's in/out on the Fusion page). With both at −1
-// the engine takes the timeline ranges that the Stabilis workflow integration
-// keeps in ~/Library/Application Support/Stabilis/ranges.json (Edit and Color
-// cannot see the clip's in/out), else the whole file. Frames outside those
-// ranges change neither the crop nor the smoothing of the used ones.
+// The crop is chosen for the part of the clip that is on the timeline, which
+// Resolve gives in the timeline suite, and for all other pieces of the file that
+// the Stabilis workflow integration has written to
+// ~/Library/Application Support/Stabilis/ranges.json; for the whole file if
+// neither is known. With range_start…range_end at another value than −1, it is
+// chosen for those file frames. Frames outside the used ones change neither the
+// crop nor the smoothing of the used ones.
 // When a clip cannot be stabilized, the picture passes through with a red strip
 // at the top that says why; it shows in renders too, instead of a clip that is
 // silently not stabilized. Without a source file path (effect previews in
@@ -48,6 +49,7 @@
 #include "ofxCore.h"
 #include "ofxGPURender.h"
 #include "ofxImageEffect.h"
+#include "ofxTimeLine.h"
 #include "platform.h"
 #include "resolve_ext.h"
 #include "stabilis.h"
@@ -73,6 +75,7 @@ OfxHost* g_host = nullptr;
 const OfxPropertySuiteV1* g_prop = nullptr;
 const OfxImageEffectSuiteV1* g_effect = nullptr;
 const OfxParameterSuiteV1* g_param = nullptr;
+const OfxTimeLineSuiteV1* g_timeline = nullptr;  // null if the host has none
 
 std::mutex g_log_mutex;
 
@@ -312,8 +315,8 @@ OfxStatus describe_in_context(OfxImageEffectHandle effect) {
     OfxPropertySetHandle group = define_param(params, kOfxParamTypeGroup, "advanced", "Advanced", nullptr);
     if (group) g_prop->propSetInt(group, kOfxParamPropGroupOpen, 0, 0);
     ok &= define_int(params, "range_start", "First frame used",
-                     "First frame of the source file the zoom is chosen for. -1 in both fields: the parts on the "
-                     "timeline if they are known, otherwise the whole file. 0 here forces the whole file.",
+                     "First frame of the source file the zoom is chosen for. -1 in both fields: the part of the clip "
+                     "that is on the timeline. 0 here and -1 below: the whole file.",
                      -1, "advanced");
     ok &= define_int(params, "range_end", "Last frame used",
                      "Last frame of the source file the zoom is chosen for. -1 = up to the end of the file.", -1,
@@ -345,8 +348,24 @@ std::string range_text(OfxPropertySetHandle props, const char* name) {
     return buf;
 }
 
-// Logs the frame ranges the host reports at render time whenever they change.
-void log_ranges(Instance* inst, OfxImageEffectHandle effect, double time) {
+bool source_range(OfxImageEffectHandle effect, double range[2]) {
+    OfxImageClipHandle clip = nullptr;
+    OfxPropertySetHandle props = nullptr;
+    return g_effect->clipGetHandle(effect, kOfxImageEffectSimpleSourceClipName, &clip, &props) == kOfxStatOK && props &&
+           g_prop->propGetDoubleN(props, kOfxImageEffectPropFrameRange, 2, range) == kOfxStatOK;
+}
+
+// What the host says about the part of the clip that is on the timeline. `src_frame` is negative
+// on the Fusion page. False if the host does not know the part.
+bool used_part(OfxImageEffectHandle effect, double time, int src_frame, StabilisUse* use) {
+    double range[2] = {0.0, 0.0};
+    if (!g_timeline || !source_range(effect, range)) return false;
+    *use = StabilisUse{time, 0.0, 0.0, range[0], range[1], src_frame};
+    return g_timeline->getTimeBounds(effect, &use->first, &use->last) == kOfxStatOK;
+}
+
+// Logs the frame ranges the host reports at render time whenever they change. `use` may be null.
+void log_ranges(Instance* inst, OfxImageEffectHandle effect, double time, const StabilisUse* use) {
     OfxPropertySetHandle effect_props = nullptr, src_props = nullptr, dst_props = nullptr;
     OfxImageClipHandle clip = nullptr;
     g_effect->getPropertySet(effect, &effect_props);
@@ -357,9 +376,12 @@ void log_ranges(Instance* inst, OfxImageEffectHandle effect, double time) {
     g_prop->propGetDouble(effect_props, kOfxImageEffectInstancePropEffectDuration, 0, &duration);
     g_prop->propGetDouble(src_props, kOfxImageEffectPropFrameRate, 0, &src_rate);
     g_prop->propGetDouble(src_props, kOfxImageEffectPropUnmappedFrameRate, 0, &src_unmapped_rate);
-    char buf[512];
+    char used[64] = "-", buf[512];
+    if (use) snprintf(used, sizeof used, "%g..%g", use->first, use->last);
     snprintf(buf, sizeof buf,
-             "effect range %s, duration %g; source range %s, unmapped %s, rate %g/%g; output range %s, unmapped %s",
+             "used %s; effect range %s, duration %g; source range %s, unmapped %s, rate %g/%g; output range %s, "
+             "unmapped %s",
+             used,
              range_text(effect_props, kOfxImageEffectPropFrameRange).c_str(), duration,
              range_text(src_props, kOfxImageEffectPropFrameRange).c_str(),
              range_text(src_props, kOfxImageEffectPropUnmappedFrameRange).c_str(), src_rate, src_unmapped_rate,
@@ -371,13 +393,6 @@ void log_ranges(Instance* inst, OfxImageEffectHandle effect, double time) {
     log_line("time %g: %s", time, buf);
 }
 
-bool source_range(OfxImageEffectHandle effect, double range[2]) {
-    OfxImageClipHandle clip = nullptr;
-    OfxPropertySetHandle props = nullptr;
-    return g_effect->clipGetHandle(effect, kOfxImageEffectSimpleSourceClipName, &clip, &props) == kOfxStatOK && props &&
-           g_prop->propGetDoubleN(props, kOfxImageEffectPropFrameRange, 2, range) == kOfxStatOK;
-}
-
 // Start of the source clip's frame range. On the Fusion page it is MediaIn's
 // GlobalIn (−100 for a clip whose in-point is file frame 100); Fusion reports
 // −2e9 while the input is unknown.
@@ -387,10 +402,9 @@ double source_range_start(OfxImageEffectHandle effect) {
     return r[0] > -1e9 ? r[0] : 0.0;
 }
 
-// Whether SrcFrame counts the frames of this file. On items of the timeline
-// that are no clips of their own (measured: a source range of 1.5 million
-// frames for a file of 264, with SrcFrame 90000 = 01:00:00:00) Resolve names
-// some file but passes the frame of the timeline.
+// Whether SrcFrame counts the frames of this file. For a freeze frame Resolve
+// passes the frame of the timeline (90000 = 01:00:00:00) and a source range of
+// 1.5 million frames, so nothing tells which frame of the file stands still.
 bool is_file_frame(OfxImageEffectHandle effect, int src_frame, const StabilisClip* clip) {
     const double frames = stabilis_frame_count(clip);
     if (src_frame < 0 || src_frame >= frames + std::max(1.0, stabilis_fps(clip))) return false;
@@ -467,27 +481,35 @@ std::string file_name(const std::string& path) {
 }
 
 // Opens (or reuses) the engine's clip for the current source and parameters.
-// `stamp` is the ranges file version the clip depends on (0 if it does not).
-const StabilisClip* clip_for(Instance* inst, const std::string& path, const StabilisParams& params, long long stamp) {
+// `stamp` is the ranges file version the clip depends on (0 if it does not), `use` the part of the
+// clip that is on the timeline (null if the host does not say or a range is set).
+const StabilisClip* clip_for(Instance* inst, const std::string& path, const StabilisParams& params, long long stamp,
+                             const StabilisUse* use) {
     // Another file may appear at the same path (the next card's C0001.MP4)
     const platform::FileStamp file = platform::file_stamp(path);
     char settings[256];
     snprintf(settings, sizeof settings, "|%lld|%lld|%.6f|%.6f|%.6f|%.0f|%.0f|%d|%d|%.6f|%lld", file.size,
              file.modified_ns, params.smoothing_s, params.max_zoom, params.fps, params.video_width,
              params.video_height, params.first_frame, params.last_frame, params.focal_length_mm, stamp);
-    const std::string key = path + settings;
+    std::string key = path + settings;
+    if (use) {
+        char part[128];
+        snprintf(part, sizeof part, "|%.17g|%.17g|%.17g|%.17g", use->first, use->last, use->start, use->end);
+        key += part;
+    }
     const auto now = Clock::now();
     if (inst->key == key) {
         // Also a failure: a refused file is not read again for every frame, one
         // that could not be read (drive not connected yet) after a few seconds
         const bool retry = !inst->clip && inst->last_error_code == STABILIS_ERROR_FILE &&
                            now - inst->failed_at > std::chrono::seconds(3);
-        if (!retry) return inst->clip;
+        const bool fits = !inst->clip || !use || stabilis_covers(inst->clip, use);
+        if (!retry && fits) return inst->clip;
     }
     // The engine returns the same handle while nothing it depends on changed
     // (e.g. the ranges file was rewritten for other files): log only real changes
     const StabilisClip* previous = inst->clip;
-    inst->clip = stabilis_open(path.c_str(), &params);
+    inst->clip = stabilis_open(path.c_str(), &params, use);
     inst->key = key;
     const bool same = inst->clip && inst->clip == previous;
     if (previous) stabilis_close(previous);
@@ -501,14 +523,12 @@ const StabilisClip* clip_for(Instance* inst, const std::string& path, const Stab
         inst->last_error.clear();
         inst->last_error_code = STABILIS_OK;
         const int frames = stabilis_frame_count(inst->clip), used = stabilis_analysis_frames(inst->clip);
-        const bool automatic = params.first_frame < 0 && params.last_frame < 0;
-        const char* source = used >= frames ? "whole file" : automatic ? "timeline ranges" : "set range";
         std::string info = stabilis_describe(inst->clip);
         std::replace(info.begin(), info.end(), '\n', '|');
         log_line("opened %s: %d frames, zoom %.4f (smoothing %.2f s, %.0fx%.0f @ %.3f fps, host %.3f fps, zoom for %d "
-                 "frames: %s, lens focal length %.1f mm if not recorded) [%s]",
+                 "frames, lens focal length %.1f mm if not recorded) [%s]",
                  file_name(path).c_str(), frames, stabilis_zoom(inst->clip), params.smoothing_s, params.video_width,
-                 params.video_height, stabilis_fps(inst->clip), params.fps, used, source, params.focal_length_mm,
+                 params.video_height, stabilis_fps(inst->clip), params.fps, used, params.focal_length_mm,
                  info.c_str());
     }
     const char* focal_length = stabilis_recorded_focal_length(path.c_str());
@@ -652,7 +672,9 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle in_args) {
     }
 
     Instance* inst = instance_of(effect);
-    if (inst) log_ranges(inst, effect, time);
+    StabilisUse use{};
+    const bool told = used_part(effect, time, has_src_frame ? std::max(src_frame, 0) : -1, &use);
+    if (inst) log_ranges(inst, effect, time, told ? &use : nullptr);
     const int frame = (has_src_frame ? src_frame : (int)std::lround(time - source_range_start(effect))) +
                       param_int(effect, "frame_offset", time, 0);
     const bool show_info = param_bool(effect, "show_info", time);
@@ -671,12 +693,12 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle in_args) {
         params.first_frame = param_int(effect, "range_start", time, -1);
         params.last_frame = param_int(effect, "range_end", time, -1);
         const bool automatic = params.first_frame < 0 && params.last_frame < 0;
-        clip = clip_for(inst, path, params, automatic ? stabilis_ranges_stamp() : 0);
+        clip = clip_for(inst, path, params, automatic ? stabilis_ranges_stamp() : 0, automatic && told ? &use : nullptr);
         if (!clip) {
             refused = refusal_text(inst, has_src_frame);
         } else if (has_src_frame && !is_file_frame(effect, src_frame, clip)) {
             clip = nullptr;
-            refused = "Put Stabilis on the camera clip itself. On an adjustment clip, a compound clip or the whole "
+            refused = "Put Stabilis on the camera clip itself. On a freeze frame, an adjustment clip or the whole "
                       "timeline, DaVinci Resolve does not say which frame of the file is shown.";
         }
         asked = true;
@@ -780,6 +802,7 @@ OfxStatus dispatch_action(const char* action, const void* handle, OfxPropertySet
         g_prop = static_cast<const OfxPropertySuiteV1*>(g_host->fetchSuite(g_host->host, kOfxPropertySuite, 1));
         g_effect = static_cast<const OfxImageEffectSuiteV1*>(g_host->fetchSuite(g_host->host, kOfxImageEffectSuite, 1));
         g_param = static_cast<const OfxParameterSuiteV1*>(g_host->fetchSuite(g_host->host, kOfxParameterSuite, 1));
+        g_timeline = static_cast<const OfxTimeLineSuiteV1*>(g_host->fetchSuite(g_host->host, kOfxTimeLineSuite, 1));
         if (!g_prop || !g_effect || !g_param) return kOfxStatErrMissingHostFeature;
         platform::stay_loaded();
         log_session();

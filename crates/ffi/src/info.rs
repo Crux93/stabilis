@@ -14,9 +14,11 @@ const RANGES: &str = if cfg!(target_os = "linux") {
 };
 
 /// Where the frames that the crop was chosen for come from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Source {
     WholeFile,
+    /// The host says which part of the clip is on the timeline.
+    Clip,
     /// The timeline ranges file.
     Timeline,
     /// The range parameters.
@@ -93,8 +95,16 @@ impl ClipInfo {
         let count: usize = used.iter().map(ExactSizeIterator::len).sum();
         let chosen = match source {
             Source::WholeFile => format!(
-                "Zoom chosen for the whole file ({frames} frames). For the parts on the timeline only, \
+                "Zoom chosen for the whole file ({frames} frames), because the used part is not known, \
+                 for example when the speed changes during the clip. For the used parts only, \
                  {RANGES} (Resolve Studio)"
+            ),
+            Source::Clip if count == frames => {
+                format!("Zoom chosen for the whole clip ({frames} frames)")
+            }
+            Source::Clip => format!(
+                "Zoom chosen for the used part of this clip and half a second around it \
+                 ({count} of {frames} frames)"
             ),
             Source::Timeline => {
                 format!(
