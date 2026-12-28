@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 212 46" width="212" height="46" role="img" aria-labelledby="t">
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<title id="t">Report your camera</title>
+<rect x="1" y="1" width="210" height="44" rx="11" fill="#1a7f4b"/>
+<g fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 18.500h4l2-3h6l2 3h4a1.500 1.500 0 0 1 1.500 1.500v10a1.500 1.500 0 0 1-1.500 1.500H17a1.500 1.500 0 0 1-1.500-1.500V20a1.500 1.500 0 0 1 1.500-1.500z"/><circle cx="26" cy="24.500" r="3.700"/></g>
+<text x="46" y="28.500" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#fff">Report your camera</text>
+</svg>

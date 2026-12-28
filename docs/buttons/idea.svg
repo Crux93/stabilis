@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 184 46" width="184" height="46" role="img" aria-labelledby="t">
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<title id="t">Suggest an idea</title>
+<rect x="1" y="1" width="182" height="44" rx="11" fill="#8a5a00"/>
+<g fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22.500 27.500c-2.200-1.500-3.500-3.500-3.500-6a7 7 0 0 1 14 0c0 2.500-1.300 4.500-3.500 6v2h-7zM23.500 33h5"/></g>
+<text x="46" y="28.500" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#fff">Suggest an idea</text>
+</svg>

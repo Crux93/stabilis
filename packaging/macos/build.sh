@@ -93,7 +93,7 @@ for arch in arm64 x86_64; do
 done
 lipo -create -output "$bundle/Contents/MacOS/Stabilis.ofx" "${slices[@]}"
 fill_in "$root/ofx/shell/Info.plist" "$bundle/Contents/Info.plist"
-cp "$root/LICENSE" "$bundle/Contents/Resources/LICENSE"
+cp "$root/ofx/shell/icon/"* "$root/LICENSE" "$bundle/Contents/Resources/"
 python3 "$here/third_party_licenses.py" "$root" "$version" "$cargo" \
     > "$bundle/Contents/Resources/THIRD_PARTY_LICENSES.txt"
 cp "$("$(dirname "$cargo")/rustc" --print sysroot)/share/doc/rust/COPYRIGHT-library.html" \

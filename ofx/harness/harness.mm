@@ -11,7 +11,8 @@
 // size, at half size, at a size scaled unequally in the two directions (as
 // Resolve's thumbnails are) and with padded rows.
 // Then the strips at the top of the picture: the clip info, and the red one for
-// a frame that is not in the file, a vertical timeline and a missing file.
+// a frame that is not in the file, a vertical timeline and a missing file, and
+// what the Inspector shows as the recorded focal length on the way.
 // For a clip the engine refuses (e.g. no gyro data) it checks only the red
 // strip. HARNESS_BANNER=DIR saves every strip there as NAME.ppm.
 //
@@ -102,7 +103,7 @@ OfxStatus propGetDimension(OfxPropertySetHandle h, const char* n, int* count) {
 }
 
 struct Param {
-    std::string type;
+    std::string type, name;
     PropSet props;
 };
 
@@ -145,6 +146,7 @@ int abortFn(OfxImageEffectHandle) { return 0; }
 OfxStatus paramDefine(OfxParamSetHandle s, const char* type, const char* name, OfxPropertySetHandle* props) {
     Param& p = reinterpret_cast<ParamSet*>(s)->params[name];
     p.type = type;
+    p.name = name;
     if (props) *props = reinterpret_cast<OfxPropertySetHandle>(&p.props);
     return kOfxStatOK;
 }
@@ -174,6 +176,18 @@ OfxStatus paramValue(OfxParamHandle h, va_list args) {
     return kOfxStatErrUnsupported;
 }
 OfxStatus paramGetValue(OfxParamHandle h, ...) { va_list a; va_start(a, h); OfxStatus s = paramValue(h, a); va_end(a); return s; }
+// Like Resolve, tells the plugin about the change before it returns.
+void (*g_param_changed)(const char* name) = nullptr;
+OfxStatus paramSetValue(OfxParamHandle h, ...) {
+    Param* p = reinterpret_cast<Param*>(h);
+    if (p->type != kOfxParamTypeString) return kOfxStatErrUnsupported;
+    va_list args;
+    va_start(args, h);
+    propSetString(reinterpret_cast<OfxPropertySetHandle>(&p->props), kOfxParamPropDefault, 0, va_arg(args, const char*));
+    va_end(args);
+    if (g_param_changed) g_param_changed(p->name.c_str());
+    return kOfxStatOK;
+}
 OfxStatus paramGetValueAtTime(OfxParamHandle h, OfxTime time, ...) { va_list a; va_start(a, time); OfxStatus s = paramValue(h, a); va_end(a); return s; }
 
 OfxPropertySuiteV1 g_prop_suite;
@@ -224,6 +238,7 @@ void init_suites() {
     g_param_suite.paramGetHandle = paramGetHandle;
     g_param_suite.paramGetValue = paramGetValue;
     g_param_suite.paramGetValueAtTime = paramGetValueAtTime;
+    g_param_suite.paramSetValue = paramSetValue;
 }
 
 // Size of the picture handed to the plugin.
@@ -265,19 +280,45 @@ struct Host {
         return plugin->mainEntry(action, with_effect ? &effect : nullptr, reinterpret_cast<OfxPropertySetHandle>(in),
                                  nullptr);
     }
+    int changes = 0;  // values the plugin set by itself
+    void changed(const char* name, const char* reason) {
+        PropSet args;
+        propSetString(reinterpret_cast<OfxPropertySetHandle>(&args), kOfxPropType, 0, kOfxTypeParameter);
+        propSetString(reinterpret_cast<OfxPropertySetHandle>(&args), kOfxPropName, 0, name);
+        propSetString(reinterpret_cast<OfxPropertySetHandle>(&args), kOfxPropChangeReason, 0, reason);
+        call(kOfxActionInstanceChanged, &args);
+    }
     // Parameters read back their defaults here: values go in as defaults
     void set(const char* name, double v) {
         propSetDouble(reinterpret_cast<OfxPropertySetHandle>(&effect.params.params.at(name).props),
+                      kOfxParamPropDefault, 0, v);
+    }
+    void set(const char* name, const char* v) {
+        propSetString(reinterpret_cast<OfxPropertySetHandle>(&effect.params.params.at(name).props),
                       kOfxParamPropDefault, 0, v);
     }
     void set(const char* name, int v) {
         propSetInt(reinterpret_cast<OfxPropertySetHandle>(&effect.params.params.at(name).props), kOfxParamPropDefault,
                    0, v);
     }
+    // What the Inspector shows: the row with the recorded focal length, and whether the field
+    // for entering one is there
+    bool shows_focal_length(const std::string& expected, bool field) {
+        const std::string text = effect.params.params.at("recorded_focal_length").props.props[kOfxParamPropDefault].s.at(0);
+        int hidden = 0;
+        propGetInt(reinterpret_cast<OfxPropertySetHandle>(&effect.params.params.at("focal_length").props),
+                   kOfxParamPropSecret, 0, &hidden);
+        const bool ok = text == expected && (hidden == 0) == field;
+        printf("  Inspector: recorded focal length \"%s\", field for entering one %s%s\n", text.c_str(),
+               hidden ? "hidden" : "shown", ok ? "" : " (WRONG)");
+        return ok;
+    }
     void set_file(const char* path) {
         propSetString(reinterpret_cast<OfxPropertySetHandle>(&effect.props), kResolvePropSrcFilePath, 0, path);
     }
 };
+
+Host* g_ui = nullptr;  // the host whose parameters the plugin changes
 
 struct Pictures {
     PictureSize size;
@@ -418,6 +459,13 @@ int main(int argc, char** argv) {
     @autoreleasepool {
         const int W = 3840, H = 2160, frame = atoi(argv[3]);
         const double focal_mm = argc == 5 ? atof(argv[4]) : 0.0;  // for a lens that records none
+        // A home of its own: timeline ranges recorded on this computer would give the clip another
+        // crop than its copy, and test runs do not belong into the user's log
+        NSString* home = [NSTemporaryDirectory() stringByAppendingPathComponent:@"stabilis-harness-home"];
+        NSString* logs = [home stringByAppendingPathComponent:@"Library/Logs"];
+        [NSFileManager.defaultManager createDirectoryAtPath:logs withIntermediateDirectories:YES attributes:nil error:nil];
+        setenv("HOME", home.fileSystemRepresentation, 1);
+        printf("log: %s/Stabilis/stabilis.log\n", logs.fileSystemRepresentation);
         init_suites();
         propSetString(reinterpret_cast<OfxPropertySetHandle>(&g_host_props), kOfxPropName, 0, "Stabilis harness");
         OfxHost ofx_host{reinterpret_cast<OfxPropertySetHandle>(&g_host_props), fetchSuite};
@@ -432,6 +480,11 @@ int main(int argc, char** argv) {
             if (!strcmp(get(i)->pluginIdentifier, "io.github.hocide.stabilis")) host.plugin = get(i);
         if (!host.plugin) { fprintf(stderr, "plugin not found\n"); return 1; }
         host.plugin->setHost(&ofx_host);
+        g_ui = &host;
+        g_param_changed = [](const char* name) {
+            ++g_ui->changes;
+            g_ui->changed(name, kOfxChangePluginEdited);
+        };
 
         const int load = host.call(kOfxActionLoad, nullptr, false), describe = host.call(kOfxActionDescribe);
         PropSet ctx;
@@ -457,14 +510,21 @@ int main(int argc, char** argv) {
             return all ? 0 : 1;
         };
         const PictureSize full{W, H};
+        const char* unread = "not read yet";
+        check(host.shows_focal_length(unread, true));
 
         // Expected positions from the engine, at every output pixel centre
         StabilisParams params{0.5, 1.3, 25.0, (double)W, (double)H, -1, -1, focal_mm};
         const StabilisClip* clip = stabilis_open(argv[2], &params);
+        const std::string refusal = clip ? "" : stabilis_last_error();
+        const char* focal_length = stabilis_recorded_focal_length(argv[2]);
+        const bool recorded = focal_length && *focal_length;
+        const std::string shown = recorded ? focal_length : "not recorded";
         if (!clip) {
-            printf("the engine refuses the clip: %s\n", stabilis_last_error());
+            printf("the engine refuses the clip: %s\n", refusal.c_str());
             const Pictures p = render(host, frame, full);
             check(check_strip("refused", p, p.in, p.in));
+            check(host.shows_focal_length(shown, !recorded));
             return finish(" (refused clip)");
         }
         printf("%s\n", stabilis_describe(clip));
@@ -483,6 +543,12 @@ int main(int argc, char** argv) {
         printf("padded rows\n");
         check(check_warp(render(host, frame, {W, H, 1.0, 1.0, 24}), exact, cols, W, H));
 
+        printf("recorded focal length in the Inspector\n");
+        check(host.shows_focal_length(shown, !recorded) && host.changes == 1);  // set once, not for every picture
+        host.set("recorded_focal_length", "");
+        host.changed("recorded_focal_length", kOfxChangeUserEdited);
+        check(host.shows_focal_length(shown, !recorded));
+
         printf("clip info on the picture\n");
         host.set("show_info", 1);
         check(check_strip("info", render(host, frame, full), plain.cpu, plain.metal));
@@ -494,6 +560,7 @@ int main(int argc, char** argv) {
         printf("a vertical timeline\n");
         p = render(host, frame, {1080, 1920});
         check(check_strip("vertical", p, p.in, p.in));
+        check(host.shows_focal_length(shown, !recorded));
 
         printf("a file that appears later\n");
         const std::string late = std::string(NSTemporaryDirectory().UTF8String) + "stabilis-harness-" +
@@ -501,9 +568,11 @@ int main(int argc, char** argv) {
         host.set_file(late.c_str());
         p = render(host, frame, full);
         check(check_strip("missing", p, p.in, p.in));
+        check(host.shows_focal_length(unread, true));
         if (symlink(argv[2], late.c_str()) == 0) {
             p = render(host, frame, full);
             check(p.ok && p.cpu == plain.cpu);
+            check(host.shows_focal_length(shown, !recorded));
             unlink(late.c_str());
         }
         stabilis_close(clip);

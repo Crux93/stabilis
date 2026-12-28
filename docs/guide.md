@@ -6,7 +6,7 @@ Contents: [install](#install) · [first clip](#first-clip) · [rules](#rules-for
 
 You need a Mac with Apple silicon, macOS 15 or newer, and DaVinci Resolve 21.1 or newer from the [Blackmagic Design website](https://www.blackmagicdesign.com/products/davinciresolve). A later version of Resolve may ask for a newer macOS.
 
-1. Download the file `Stabilis-….pkg` from the [latest release](https://github.com/Hocide/stabilis/releases/latest).
+1. [Download Stabilis.pkg](https://github.com/Hocide/stabilis/releases/latest/download/Stabilis.pkg). Older versions are on the [releases page](https://github.com/Hocide/stabilis/releases).
 2. Save your work and quit Resolve.
 3. Open the downloaded file and follow the installer. It asks for the password of your Mac, because Resolve's plugins are in a folder for all users.
 4. Start Resolve. It looks for new plugins only when it starts.
@@ -55,7 +55,8 @@ To use it on many clips, copy one clip and choose **Paste Attributes** with the 
 |---|---|
 | **Smoothing (s)** | How long the movement of the camera is averaged over. Higher is steadier. Fast shake goes first; slow pans stay. 0 leaves the camera's own movement and corrects only rolling shutter and the lens. Default: 0.5 |
 | **Max zoom** | The largest magnification allowed to hide the moving edges. 1.3 means 30%. Stabilis uses only as much as the clip needs. If even this is not enough, smoothing is reduced for that moment. It is exceeded only when correcting rolling shutter or the lens alone needs more. Default: 1.3 |
-| **Lens focal length (mm)** | Only for a lens that does not report its focal length, such as a manual lens or a simple adapter. Enter the number on the lens. If the clip has a focal length, this field is ignored. Default: 0 |
+| **Focal length** | Not a setting. It shows the focal length that Stabilis reads from the file, for example 35 mm. Two numbers, such as 20–25 mm, mean that the lens was zoomed during the recording. "not read yet": it appears when Stabilis draws a frame of the clip. If the text stays, the source file is missing or the effect is not on a camera clip. "not recorded": there is no focal length in the file. If the red strip asks for it, enter it in the next field |
+| **Lens focal length (mm)** | Only for a lens that does not report its focal length, such as a manual lens or a simple adapter. Enter the number on the lens. When the file has a focal length, this field has no effect, and on the Edit page it is hidden. Default: 0 |
 | **Show clip info on the picture** | Draws a dark strip with the camera, the lens, the SteadyShot mode and the chosen zoom. Switch it off before you render, because the strip is rendered too |
 | **Advanced > First / Last frame used** | The frames of the source file the zoom is chosen for. −1 in both: the parts on the timeline if they are known, otherwise the whole file. 0 and −1: the whole file, always |
 | **Advanced > Frame offset** | Moves the motion data against the picture by some frames. Normally 0 |

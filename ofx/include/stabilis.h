@@ -48,6 +48,12 @@ double stabilis_fps(const StabilisClip* clip);
 // (valid as long as the handle).
 const char* stabilis_describe(const StabilisClip* clip);
 
+// The focal length that a file records, for the user: "35 mm", "20–25 mm" if the lens was
+// zoomed, "" if it records none. NULL while the file has not been read (stabilis_open reads it,
+// also when it then refuses the clip). Does not read the file. Valid until the next call on
+// this thread.
+const char* stabilis_recorded_focal_length(const char* path);
+
 // Version of the timeline ranges file in use (~/Library/Application Support/Stabilis/ranges.json,
 // written by the Stabilis workflow integration or script; 0 if there is none). A clip opened with
 // automatic ranges is out of date when this changes. A new version is taken over only when this

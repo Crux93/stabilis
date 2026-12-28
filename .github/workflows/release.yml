@@ -54,6 +54,8 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           (cd dist && sha256sum --check "Stabilis-$version.pkg.sha256")
+          # The same file under a name that stays: the download button always leads to the latest one
+          cp "dist/Stabilis-$version.pkg" dist/Stabilis.pkg
           # The notes are this version's section of the changelog
           awk -v version="$version" '
             /^## / { found = index($0, version) > 0; next }
@@ -63,4 +65,4 @@ jobs:
             "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> notes.md
           printf '\nSHA-256 of the installer:\n\n```\n%s\n```\n' "$(cat "dist/Stabilis-$version.pkg.sha256")" >> notes.md
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Stabilis $version" --notes-file notes.md \
-            "dist/Stabilis-$version.pkg" "dist/Stabilis-$version.pkg.sha256"
+            "dist/Stabilis-$version.pkg" "dist/Stabilis-$version.pkg.sha256" "dist/Stabilis.pkg"

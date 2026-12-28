@@ -65,8 +65,8 @@ body:
     id: version
     attributes:
       label: Stabilis version
-      description: It is in the name of the installer file.
-      placeholder: "0.2.0"
+      description: Switch on "Show clip info on the picture" in the Inspector. The strip starts with the version.
+      placeholder: "0.2.1"
     validations:
       required: true
   - type: input

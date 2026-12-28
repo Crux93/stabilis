@@ -147,6 +147,7 @@ impl FileId {
 /// every plan of the file, so new ranges or settings only plan again.
 struct Analysis {
     model: SonyModel,
+    known: Known,
     /// Frame rate of the file itself.
     fps: Option<f64>,
     keep_above_hz: Option<f64>,
@@ -169,6 +170,7 @@ pub struct StabilisClip {
 
 thread_local! {
     static LAST_ERROR: RefCell<(c_int, CString)> = RefCell::new((STABILIS_OK, CString::default()));
+    static FOCAL_LENGTH: RefCell<CString> = RefCell::default();
 }
 
 fn c_string(text: &str) -> CString {
@@ -213,13 +215,13 @@ fn plans() -> &'static Memo<PlanKey, StabilisClip, Error> {
 }
 
 /// What is known about a file once it has been read.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Known {
     /// Aspect ratio of the recorded picture: a picture of another shape (a
     /// vertical timeline, some thumbnails) is refused without reading the file again.
     aspect: Option<f64>,
-    /// The file records its focal length, so the parameter does not matter.
-    records_focal_length: bool,
+    /// The focal length as text if every frame records it: then the parameter does not matter.
+    focal_length: Option<String>,
 }
 
 fn known_files() -> MutexGuard<'static, HashMap<FileId, Known>> {
@@ -228,6 +230,16 @@ fn known_files() -> MutexGuard<'static, HashMap<FileId, Known>> {
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
+}
+
+fn remember(file: &FileId, known: &Known) {
+    let mut files = known_files();
+    if files.len() >= 256 && !files.contains_key(file) {
+        // Any other file makes room: a few bytes each, the bound only guards a long session
+        let other = files.keys().next().cloned();
+        other.and_then(|f| files.remove(&f));
+    }
+    files.insert(file.clone(), known.clone());
 }
 
 /// On the Edit and Color pages the picture is timeline-sized: the warp is right
@@ -253,6 +265,7 @@ fn analyse(file: &FileId, params: &StabilisParams) -> Result<Analysis, Error> {
         let _one = READING.lock().unwrap_or_else(PoisonError::into_inner);
         read_clip(Path::new(&file.path))?
     };
+    let summary = summarize(&clip);
     let known = Known {
         aspect: clip
             .frames
@@ -260,27 +273,24 @@ fn analyse(file: &FileId, params: &StabilisParams) -> Result<Analysis, Error> {
             .find_map(|f| f.imager.window_size)
             .filter(|&(w, h)| w > 0.0 && h > 0.0)
             .map(|(w, h)| f64::from(w) / f64::from(h)),
-        records_focal_length: clip.records_focal_length(),
+        focal_length: clip
+            .records_focal_length()
+            .then(|| info::recorded_focal_length(&summary))
+            .flatten(),
     };
-    {
-        let mut files = known_files();
-        if files.len() > 256 {
-            files.clear(); // a few bytes per file; the bound only guards a long session
-        }
-        files.insert(file.clone(), known);
-    }
+    remember(file, &known); // also for a clip that is refused below
     if clip.rotation_deg != 0 {
         return Err("This clip is rotated (vertical video). \
                     Stabilis cannot stabilize rotated clips yet."
             .into());
     }
     check_shape(known.aspect, params)?;
-    let summary = summarize(&clip);
     let mut opts = SonyOptions::new((params.video_width, params.video_height));
     opts.focal_length_mm = Some(params.focal_length_mm).filter(|&mm| mm > 0.0);
     let model = SonyModel::new(&clip, &opts)?;
     Ok(Analysis {
         model,
+        known,
         fps: summary.fps,
         keep_above_hz: summary.mode.keep_above_hz(),
         info: ClipInfo::new(&summary, opts.focal_length_mm),
@@ -290,15 +300,15 @@ fn analyse(file: &FileId, params: &StabilisParams) -> Result<Analysis, Error> {
 fn open(path: &str, params: &StabilisParams) -> Result<Arc<StabilisClip>, Error> {
     let params = params.checked()?;
     let file = FileId::of(path)?;
-    let known = known_files().get(&file).copied();
-    check_shape(known.and_then(|k| k.aspect), &params)?;
+    let known = known_files().get(&file).cloned();
+    check_shape(known.as_ref().and_then(|k| k.aspect), &params)?;
     let automatic = params.first_frame < 0 && params.last_frame < 0;
     let recorded = if automatic {
         ranges::recorded(path)
     } else {
         Vec::new()
     };
-    let focal_length_mm = if known.is_some_and(|k| k.records_focal_length) {
+    let focal_length_mm = if known.is_some_and(|k| k.focal_length.is_some()) {
         0.0
     } else {
         params.focal_length_mm
@@ -310,6 +320,7 @@ fn open(path: &str, params: &StabilisParams) -> Result<Arc<StabilisClip>, Error>
     let analysis = analyses().get(&analysis_key, || analyse(&analysis_key.0, &params));
     ranges::touch();
     let analysis = analysis?;
+    remember(&analysis_key.0, &analysis.known); // the analysis may be older than the list
     let key = (
         analysis_key,
         [params.smoothing_s, params.max_zoom, params.fps].map(f64::to_bits),
@@ -490,6 +501,33 @@ pub unsafe extern "C" fn stabilis_describe(clip: *const StabilisClip) -> *const 
         return c"".as_ptr();
     }
     unsafe { &*clip }.description.as_ptr()
+}
+
+/// The focal length that a file records, for the user: "35 mm", "20–25 mm" if the
+/// lens was zoomed, "" if it records none. NULL while the file has not been read
+/// (`stabilis_open` reads it, also when it then refuses the clip). Does not read
+/// the file. Valid until the next call on this thread.
+///
+/// # Safety
+/// `path` must be a NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn stabilis_recorded_focal_length(path: *const c_char) -> *const c_char {
+    guarded(std::ptr::null(), || {
+        if path.is_null() {
+            return Err("null argument".into());
+        }
+        let path = unsafe { CStr::from_ptr(path) }
+            .to_str()
+            .map_err(|_| "path is not UTF-8")?;
+        let file = FileId::of(path)?;
+        let Some(known) = known_files().get(&file).cloned() else {
+            return Ok(std::ptr::null());
+        };
+        Ok(FOCAL_LENGTH.with(|text| {
+            *text.borrow_mut() = c_string(known.focal_length.as_deref().unwrap_or_default());
+            text.borrow().as_ptr()
+        }))
+    })
 }
 
 /// Number of file frames the crop was chosen for.
@@ -703,5 +741,37 @@ mod tests {
         assert!(check_shape(None, &params(1080.0, 1920.0)).is_ok());
         let e = check_shape(clip, &params(1080.0, 1920.0)).unwrap_err();
         assert_eq!(e.code, STABILIS_ERROR_SHAPE);
+    }
+
+    #[test]
+    fn the_recorded_focal_length_is_known_once_a_file_was_read() {
+        let recorded = |path: &str| {
+            let path = CString::new(path).unwrap();
+            let text = unsafe { stabilis_recorded_focal_length(path.as_ptr()) };
+            (!text.is_null()).then(|| {
+                unsafe { CStr::from_ptr(text) }
+                    .to_string_lossy()
+                    .into_owned()
+            })
+        };
+        let path = std::env::temp_dir().join(format!("stabilis-focal-{}", std::process::id()));
+        std::fs::write(&path, "clip").unwrap();
+        let name = path.to_str().unwrap();
+        assert_eq!(recorded(name), None);
+        let read = |focal_length: Option<&str>| {
+            let known = Known {
+                aspect: None,
+                focal_length: focal_length.map(str::to_owned),
+            };
+            remember(&FileId::of(name).unwrap(), &known);
+        };
+        read(None);
+        assert_eq!(recorded(name).as_deref(), Some(""));
+        read(Some("20–25 mm"));
+        assert_eq!(recorded(name).as_deref(), Some("20–25 mm"));
+        std::fs::write(&path, "another clip").unwrap(); // the next card's C0001.MP4
+        assert_eq!(recorded(name), None);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(recorded(name), None);
     }
 }

@@ -23,7 +23,7 @@ for arg in "$@"; do
     esac
 done
 rm -rf "$obj"  # every object in it is linked
-mkdir -p "$bundle/Contents/MacOS" "$obj"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$obj"
 
 cargo="$(command -v cargo || echo "$HOME/.cargo/bin/cargo")"
 "$cargo" build --release --manifest-path "$root/Cargo.toml" -p stabilis-ffi
@@ -44,6 +44,7 @@ clang++ -bundle -mmacosx-version-min=14.0 -dead_strip \
     -framework Metal -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework CoreText \
     -lc -lm
 cp "$root/ofx/probe/Info.plist" "$bundle/Contents/Info.plist"
+cp "$root/ofx/shell/icon/"* "$bundle/Contents/Resources/"
 codesign --force --sign - "$bundle"
 if ((probe)); then echo "built $bundle (Stabilis and the probe)"; else echo "built $bundle (Stabilis only)"; fi
 

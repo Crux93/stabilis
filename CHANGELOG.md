@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+- A new row in the Inspector, "Focal length", shows the focal length that Stabilis reads from the file. If the lens was zoomed during the recording, it shows a range.
+- On the Edit page, the field "Lens focal length (mm)" is hidden when the file has the focal length. It never had an effect then.
+- Stabilis has an icon: a shaky line that becomes a smooth wave.
+- A very small zoom no longer appears as "35–35 mm" in the clip info on the picture.
+
 ## 0.2.0
 
 The first public version.

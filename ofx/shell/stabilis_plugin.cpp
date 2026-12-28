@@ -64,6 +64,10 @@ namespace {
 
 constexpr const char* kPluginId = "io.github.hocide.stabilis";
 constexpr int kGridStep = 16;
+// The row that shows the focal length from the file, and the field for entering one
+constexpr const char* kRecordedFocalLength = "recorded_focal_length";
+constexpr const char* kFocalLength = "focal_length";
+constexpr const char* kNotReadYet = "not read yet";
 
 OfxHost* g_host = nullptr;
 const OfxPropertySuiteV1* g_prop = nullptr;
@@ -118,6 +122,11 @@ struct Instance {
     std::string render;  // render geometry last logged (diagnostics)
     std::string refusal;  // reason last logged
     int logged_frames = 0;
+    // What the Inspector shows about the focal length. It has a lock of its own, never held
+    // during a call: `mutex` is held while a file is read, and Resolve's interface must not wait.
+    std::mutex focal_length_mutex;
+    std::string focal_length_text = kNotReadYet;
+    bool focal_length_recorded = false;
 };
 
 Instance* instance_of(OfxImageEffectHandle effect) {
@@ -150,6 +159,42 @@ int param_int(OfxImageEffectHandle effect, const char* name, double time, int fa
 
 bool param_bool(OfxImageEffectHandle effect, const char* name, double time) {
     return param_int(effect, name, time, 0) != 0;
+}
+
+void set_hidden(OfxPropertySetHandle param, bool hidden) {
+    int now = 0;
+    if (g_prop->propGetInt(param, kOfxParamPropSecret, 0, &now) != kOfxStatOK || (now != 0) != hidden)
+        g_prop->propSetInt(param, kOfxParamPropSecret, 0, hidden ? 1 : 0);
+}
+
+// Shows in the Inspector what the file says about the focal length, and hides the field for
+// entering one when it would be ignored. The row is only shown, never read: a copied effect
+// brings along the text of another clip until the first picture. Changes only what differs,
+// because Resolve takes every change for an edit. The host answers a new value with
+// kOfxActionInstanceChanged before it returns, so no lock may be held here.
+void show_focal_length(OfxImageEffectHandle effect, const std::string& text, bool recorded) {
+    OfxParamSetHandle params = nullptr;
+    OfxParamHandle row = nullptr, field = nullptr;
+    OfxPropertySetHandle row_props = nullptr, field_props = nullptr;
+    if (g_effect->getParamSet(effect, &params) != kOfxStatOK ||
+        g_param->paramGetHandle(params, kRecordedFocalLength, &row, &row_props) != kOfxStatOK ||
+        g_param->paramGetHandle(params, kFocalLength, &field, &field_props) != kOfxStatOK)
+        return;
+    char* shown = nullptr;
+    if (g_param->paramGetValue(row, &shown) != kOfxStatOK || !shown || text != shown)
+        g_param->paramSetValue(row, text.c_str());
+    if (field_props) set_hidden(field_props, recorded);
+}
+
+void show_focal_length(OfxImageEffectHandle effect, Instance* inst) {
+    std::string text;
+    bool recorded = false;
+    {
+        std::lock_guard<std::mutex> lock(inst->focal_length_mutex);
+        text = inst->focal_length_text;
+        recorded = inst->focal_length_recorded;
+    }
+    show_focal_length(effect, text, recorded);
 }
 
 // Defines a parameter with its texts; null if the host refuses.
@@ -196,6 +241,19 @@ bool define_bool(OfxParamSetHandle params, const char* name, const char* label, 
     return true;
 }
 
+// A row that only shows a text. It is not part of the project and changing it is no edit,
+// as far as the host respects that.
+bool define_text(OfxParamSetHandle params, const char* name, const char* label, const char* hint, const char* def) {
+    OfxPropertySetHandle p = define_param(params, kOfxParamTypeString, name, label, hint);
+    if (!p) return false;
+    g_prop->propSetString(p, kOfxParamPropStringMode, 0, kOfxParamStringIsLabel);
+    g_prop->propSetString(p, kOfxParamPropDefault, 0, def);
+    for (const char* off : {kOfxParamPropAnimates, kOfxParamPropPersistant, kOfxParamPropEvaluateOnChange,
+                            kOfxParamPropCanUndo})
+        g_prop->propSetInt(p, off, 0, 0);
+    return true;
+}
+
 OfxStatus describe(OfxImageEffectHandle effect) {
     OfxPropertySetHandle props = nullptr;
     if (g_effect->getPropertySet(effect, &props) != kOfxStatOK || !props) return kOfxStatFailed;
@@ -205,6 +263,9 @@ OfxStatus describe(OfxImageEffectHandle effect) {
                           "Stabilizes clips from Sony cameras with the gyro data recorded in the file. Put it on the "
                           "original camera clip. On the Edit and Color pages, do not zoom or move that clip in the "
                           "Inspector: use an Adjustment Clip above it.");
+    // Files in the bundle's Resources folder, named after the plugin like those of other effects
+    g_prop->propSetString(props, kOfxPropIcon, 0, "io.github.hocide.stabilis.svg");
+    g_prop->propSetString(props, kOfxPropIcon, 1, "io.github.hocide.stabilis.png");
     int version[3] = {0, 0, 0};
     sscanf(stabilis_version(), "%d.%d.%d", &version[0], &version[1], &version[2]);
     g_prop->propSetIntN(props, kOfxPropVersion, 3, version);
@@ -237,9 +298,13 @@ OfxStatus describe_in_context(OfxImageEffectHandle effect) {
                         "Largest magnification allowed to hide the moving edges (1.3 = 30%). Only as much as the clip "
                         "needs is used. Where even this is not enough, smoothing is reduced for that moment.",
                         1.3, 1.0, 2.0);
-    ok &= define_double(params, "focal_length", "Lens focal length (mm)",
+    ok &= define_text(params, kRecordedFocalLength, "Focal length",
+                      "The focal length that the lens reported to the camera. A range means that the lens was zoomed "
+                      "during the recording. It is read from the file when the clip is shown.",
+                      kNotReadYet);
+    ok &= define_double(params, kFocalLength, "Lens focal length (mm)",
                         "Only for a lens that does not report its focal length (manual lens, simple adapter): the value "
-                        "marked on the lens. Leave 0 otherwise; it is ignored when the clip records a focal length.",
+                        "marked on the lens. Ignored when the clip records a focal length.",
                         0.0, 0.0, 1000.0, 135.0);
     ok &= define_bool(params, "show_info", "Show clip info on the picture",
                       "Shows camera, lens, SteadyShot mode and the chosen zoom at the top of the picture. Switch it off "
@@ -406,10 +471,11 @@ const StabilisClip* clip_for(Instance* inst, const std::string& path, const Stab
     inst->key = key;
     const bool same = inst->clip && inst->clip == previous;
     if (previous) stabilis_close(previous);
+    const int error = inst->clip ? STABILIS_OK : stabilis_last_error_code();
     if (!inst->clip) {
         const char* err = stabilis_last_error();
         inst->last_error = err ? err : "";
-        inst->last_error_code = stabilis_last_error_code();
+        inst->last_error_code = error;
         inst->failed_at = now;
     } else if (!same) {
         inst->last_error.clear();
@@ -425,6 +491,13 @@ const StabilisClip* clip_for(Instance* inst, const std::string& path, const Stab
                  params.video_height, stabilis_fps(inst->clip), params.fps, used, source, params.focal_length_mm,
                  info.c_str());
     }
+    const char* focal_length = stabilis_recorded_focal_length(path.c_str());
+    const bool recorded = focal_length && *focal_length;
+    std::lock_guard<std::mutex> lock(inst->focal_length_mutex);
+    inst->focal_length_recorded = recorded;
+    inst->focal_length_text = recorded                        ? focal_length
+                              : error == STABILIS_ERROR_FILE ? kNotReadYet
+                                                             : "not recorded";
     return inst->clip;
 }
 
@@ -573,11 +646,12 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle in_args) {
     const StabilisClip* clip = nullptr;
     StabilisParams params{};
     std::string refused;  // why this clip is not stabilized (shown on the picture)
+    bool asked = false;   // the engine was asked about the file
     if (inst && !path.empty() && same_geometry && width > 0 && height > 0) {
         std::lock_guard<std::mutex> lock(inst->mutex);
         params.smoothing_s = param_double(effect, "smoothing", time, 0.5);
         params.max_zoom = param_double(effect, "max_zoom", time, 1.3);
-        params.focal_length_mm = param_double(effect, "focal_length", time, 0.0);
+        params.focal_length_mm = param_double(effect, kFocalLength, time, 0.0);
         params.fps = clip_frame_rate(effect);
         params.video_width = std::round(width / scale[0]);
         params.video_height = std::round(height / scale[1]);
@@ -592,6 +666,7 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle in_args) {
             refused = "Put Stabilis on the camera clip itself. On an adjustment clip, a compound clip or the whole "
                       "timeline, DaVinci Resolve does not say which frame of the file is shown.";
         }
+        asked = true;
     } else if (!path.empty()) {
         refused = "DaVinci Resolve asked for a picture of another size than the one it handed over.";
     } else {
@@ -600,6 +675,8 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle in_args) {
         if (show_info)
             refused = "DaVinci Resolve does not say which file this is. Put Stabilis on the camera clip itself.";
     }
+
+    if (asked) show_focal_length(effect, inst);
 
     std::vector<float> map;
     WarpParams wp{};
@@ -696,7 +773,23 @@ OfxStatus dispatch_action(const char* action, const void* handle, OfxPropertySet
     if (!strcmp(action, kOfxActionCreateInstance)) {
         OfxPropertySetHandle props = nullptr;
         if (g_effect->getPropertySet(effect, &props) != kOfxStatOK || !props) return kOfxStatFailed;
-        g_prop->propSetPointer(props, kOfxPropInstanceData, 0, new Instance);
+        Instance* inst = new Instance;
+        g_prop->propSetPointer(props, kOfxPropInstanceData, 0, inst);
+        show_focal_length(effect, inst);
+        return kOfxStatOK;
+    }
+    if (!strcmp(action, kOfxActionInstanceChanged)) {
+        // The user reset the row that shows the recorded focal length: put it back
+        char* name = nullptr;
+        char* reason = nullptr;
+        if (in_args) {
+            g_prop->propGetString(in_args, kOfxPropName, 0, &name);
+            g_prop->propGetString(in_args, kOfxPropChangeReason, 0, &reason);
+        }
+        Instance* inst = instance_of(effect);
+        if (!inst || !name || strcmp(name, kRecordedFocalLength) || !reason || strcmp(reason, kOfxChangeUserEdited))
+            return kOfxStatReplyDefault;
+        show_focal_length(effect, inst);
         return kOfxStatOK;
     }
     if (!strcmp(action, kOfxActionDestroyInstance)) {

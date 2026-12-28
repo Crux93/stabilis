@@ -116,6 +116,15 @@ The log does not say what kind of timeline item the effect was on. An Adjustment
 
 **This matters for a plugin that looks things up by frame number.** Checking only whether the frame is past the end of the file is not enough: on a timeline that starts at 00:00:00:00, or with a long file, a timeline frame can be a valid but wrong file frame. In all five instances the reported length gave it away: if the Source clip's range is far longer than the file, do not trust `SrcFrame`. Stabilis then leaves the picture as it is and shows its red strip. It does the same when `SrcFrame` is before the start of the file or more than about a second past its end.
 
+## Changing parameters from the plugin (28 December 2026)
+
+Measured in Resolve Studio 21.2.2 with a throwaway test effect and with Stabilis:
+
+- On the Edit page, a plugin can set the value of a string parameter and can grey out (`kOfxParamPropEnabled`), hide and show (`kOfxParamPropSecret`) its fields, when the instance is created and from the render action. The Inspector follows.
+- On the Fusion page, a string value set from the render action arrives in the tool's input.
+- `paramSetValue` calls the plugin back with `kOfxActionInstanceChanged` (reason `OfxChangePluginEdited`) on the same thread before it returns, also during a render. A plugin that holds a lock at that moment can block itself.
+- Enabled and secret are not saved with the project: a new instance starts with what the plugin described.
+
 ## Not measured yet
 
 - Which timeline items get a timeline frame in `SrcFrame`: Adjustment Clips, multicam clips, subclips, timeline-level nodes on the Color page.
@@ -123,6 +132,7 @@ The log does not say what kind of timeline item the effect was on. An Adjustment
 - The order of an effect on the Edit page relative to the nodes on the Color page.
 - Proxies, optimized media, Timeline Proxy Mode, render scale during playback, background rendering, Quick Export.
 - The free edition and the Mac App Store edition of Resolve.
+- Whether a field that is hidden from the render action also disappears on the Fusion and Color pages, and how undo treats values that a plugin sets.
 
 ## Practical note
 

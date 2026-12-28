@@ -1,12 +1,17 @@
-# Stabilis
+<h1><img src="ofx/shell/icon/io.github.hocide.stabilis.svg" width="56" height="56" align="absmiddle" alt=""> Stabilis</h1>
 
 **Free video stabilization for DaVinci Resolve on the Mac. It uses the gyro data that Sony cameras save in their clips.**
+
+<p align="center">
+  <a href="https://github.com/Hocide/stabilis/releases/latest/download/Stabilis.pkg"><img src="docs/buttons/download.svg" width="360" height="84" alt="Download Stabilis for macOS, free"></a>
+</p>
+<p align="center">
+  <a href="#install">How to install</a> · <a href="docs/guide.md">Guide</a> · <a href="#problems-and-ideas">Problems and ideas</a> · <a href="https://github.com/Hocide/stabilis/releases">All versions</a>
+</p>
 
 Many Sony cameras record how they moved: the gyro, the position of the sensor, the part of the sensor that was read, and the lens. Stabilis reads this data straight from your original file and steadies the picture inside Resolve. There is nothing to export and nothing to track.
 
 ![Chart: the picture of a handheld clip jumps up and down by hundreds of pixels; with Stabilis it follows a smooth curve](docs/movement.svg)
-
-### [Download the latest version](https://github.com/Hocide/stabilis/releases/latest) · [Guide](docs/guide.md) · [Report a problem](https://github.com/Hocide/stabilis/issues/new/choose)
 
 > Stabilis is young. It was tested with three cameras, on one Mac. Please try it on copies of your projects first, and [tell us how it works with your camera](https://github.com/Hocide/stabilis/issues/new?template=camera-report.yml).
 
@@ -26,16 +31,19 @@ Many Sony cameras record how they moved: the gyro, the position of the sensor, t
 - DaVinci Resolve **21.1 or newer** from the [Blackmagic Design website](https://www.blackmagicdesign.com/products/davinciresolve). Stabilis was tested in Resolve **Studio**. The free edition should run the effect, but not the add-ons that find the used parts of a clip, and it is untested. The Mac App Store edition is untested too.
 - **Original files** from the camera. Proxies and converted copies have no gyro data.
 
-There is no version for Windows or Linux.
+There is no version for Windows or Linux yet.
 
 ## Install
 
-1. Download `Stabilis-….pkg` from the [latest release](https://github.com/Hocide/stabilis/releases/latest).
-2. Quit DaVinci Resolve and open the file.
-3. **If macOS says that it cannot check the file**, click **Done**. Open **System Settings > Privacy & Security**, scroll down to the message about Stabilis and click **Open Anyway**. macOS asks because the installer has no paid Apple signature. The release page shows a checksum, so you can [check your download](docs/guide.md#check-the-download).
-4. Follow the installer and start Resolve.
+1. **[Download Stabilis.pkg](https://github.com/Hocide/stabilis/releases/latest/download/Stabilis.pkg)**.
+2. Save your work and quit DaVinci Resolve.
+3. Open the downloaded file. The first time, macOS says that it cannot check it: click **Done**.
+4. Open **System Settings > Privacy & Security**, scroll down to the message about Stabilis and click **Open Anyway**.
+5. Follow the installer, then start Resolve.
 
-[How to uninstall](docs/guide.md#uninstall)
+macOS asks because the installer has no paid Apple signature. The [release page](https://github.com/Hocide/stabilis/releases/latest) shows a checksum, so you can [check your download](docs/guide.md#check-the-download).
+
+To update, install the new version the same way. [How to uninstall](docs/guide.md#uninstall)
 
 ## Use
 
@@ -53,7 +61,8 @@ Three rules keep the result right:
 |---|---|---|
 | Smoothing (s) | How long the movement is averaged over. Higher is steadier and may need more crop | 0.5 |
 | Max zoom | The largest crop you accept: 1.3 means 30% | 1.3 |
-| Lens focal length (mm) | Only for lenses that do not report it, such as manual lenses | 0 |
+| Focal length | Not a setting: shows the focal length read from the file, for example 35 mm, or 20–25 mm if you zoomed | |
+| Lens focal length (mm) | Only for lenses that do not report it, such as manual lenses. It has no effect when the file has the focal length, and is then hidden on the Edit page | 0 |
 | Show clip info on the picture | Shows camera, lens, SteadyShot mode and the chosen zoom | off |
 
 The [guide](docs/guide.md) explains everything else.
@@ -95,9 +104,17 @@ Five clips, one of them measured in two parts. They were rendered with version 0
 
 Shake is movement faster than once per second, and a crop does not count. These are our own measurements; [how it works](docs/how-it-works.md#measured-accuracy) describes the method and what did not work. Stabilis corrects how the camera turned. It cannot undo motion blur or the bobbing of your steps.
 
-## Problems
+## Problems and ideas
 
-Read the red strip first: it names the cause. Then look at [the guide](docs/guide.md#when-something-does-not-work). If that does not help, [open an issue](https://github.com/Hocide/stabilis/issues/new/choose) and attach the log from `~/Library/Logs/Stabilis`.
+If a clip stays shaky, read the red strip on the picture first: it names the cause. Then look at [the guide](docs/guide.md#when-something-does-not-work).
+
+Does that not help, or do you have an idea? Each button opens a short form. You need a free GitHub account, and what you write is public.
+
+<p align="center">
+  <a href="https://github.com/Hocide/stabilis/issues/new?template=bug.yml"><img src="docs/buttons/problem.svg" width="194" height="46" alt="Report a problem"></a>
+  <a href="https://github.com/Hocide/stabilis/issues/new?template=idea.yml"><img src="docs/buttons/idea.svg" width="184" height="46" alt="Suggest an idea"></a>
+  <a href="https://github.com/Hocide/stabilis/issues/new?template=camera-report.yml"><img src="docs/buttons/camera.svg" width="212" height="46" alt="Report your camera"></a>
+</p>
 
 ## For developers
 

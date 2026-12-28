@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Idea
+description: Something you miss, or something that could be easier.
+title: "Idea: "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Every idea is welcome, also a small one. This page is public, so leave out names of clients and projects.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: Describe it in your own words. A sketch or a screenshot helps.
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: What would it help you do?
+      description: How do you work now, and where does it get in your way?
+  - type: input
+    id: setup
+    attributes:
+      label: Your camera, computer and DaVinci Resolve edition
+      placeholder: "A7 IV, Mac mini M4, Studio 21.2"

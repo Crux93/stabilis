@@ -16,6 +16,25 @@ pub enum Source {
     Set,
 }
 
+/// The focal length that the file records, a range if the lens was zoomed.
+pub fn recorded_focal_length(summary: &ClipSummary) -> Option<String> {
+    let (min, max) = match (&summary.focal_length_mm, &summary.curve_focal_length_mm) {
+        (Some(r), _) => (f64::from(r.min), f64::from(r.max)),
+        (None, Some(r)) if r.max > 0.0 => (r.min, r.max),
+        _ => return None,
+    };
+    Some(millimetres(min, max))
+}
+
+fn millimetres(min: f64, max: f64) -> String {
+    let (from, to) = (format!("{min:.0}"), format!("{max:.0}"));
+    if from != to && max - min >= 0.5 {
+        format!("{from}–{to} mm")
+    } else {
+        format!("{to} mm")
+    }
+}
+
 /// The camera's part of the text, the same for every plan of a clip.
 pub struct ClipInfo {
     recorded: String,
@@ -32,14 +51,8 @@ impl ClipInfo {
                 .filter(|s| s.chars().any(char::is_alphanumeric))
                 .map(str::to_owned)
         };
-        let focal = match (&summary.focal_length_mm, entered_mm) {
-            (Some(r), _) if (r.max - r.min).round() >= 1.0 => {
-                Some(format!("{:.0}–{:.0} mm", r.min, r.max))
-            }
-            (Some(r), _) => Some(format!("{:.0} mm", r.max)),
-            (None, Some(mm)) => Some(format!("{mm:.0} mm (entered by hand)")),
-            (None, None) => None,
-        };
+        let focal = recorded_focal_length(summary)
+            .or_else(|| entered_mm.map(|mm| format!("{mm:.0} mm (entered by hand)")));
         let mode = (summary.mode != SteadyShotMode::Unknown)
             .then(|| format!("SteadyShot {}", summary.mode.label()));
         let parts = [
@@ -97,5 +110,19 @@ impl ClipInfo {
         }
         lines.retain(|l| !l.is_empty());
         lines.join("\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_zoomed_lens_gets_a_range() {
+        assert_eq!(millimetres(35.0, 35.0), "35 mm");
+        assert_eq!(millimetres(34.9, 35.2), "35 mm"); // rounding of the lens, no zoom
+        assert_eq!(millimetres(34.4, 34.6), "35 mm");
+        assert_eq!(millimetres(34.6, 35.2), "35 mm"); // not "35–35 mm"
+        assert_eq!(millimetres(20.0, 25.0), "20–25 mm");
     }
 }

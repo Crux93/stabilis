@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 194 46" width="194" height="46" role="img" aria-labelledby="t">
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<title id="t">Report a problem</title>
+<rect x="1" y="1" width="192" height="44" rx="11" fill="#b42318"/>
+<g fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="26" cy="23" r="9.500"/><path d="M26 18v6M26 28v.1"/></g>
+<text x="46" y="28.500" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#fff">Report a problem</text>
+</svg>
