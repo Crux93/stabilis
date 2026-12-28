@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Collects the licenses of the third-party code in the plugin.
 
-Gyroflow (ported code), the Rust standard library, the OpenFX headers and every
-crate the engine links on macOS (arm64 or x86_64), with its license expression,
-authors and the license files it ships.
+Gyroflow (ported code), the Rust standard library, the OpenFX headers, the font
+(not on macOS), the C++ library (Linux) and every crate the engine links on the
+given Rust targets, with its license expression, authors and the license files
+it ships.
 
-  python3 third_party_licenses.py REPO VERSION CARGO > THIRD_PARTY_LICENSES.txt
+  python3 third_party_licenses.py REPO VERSION CARGO TARGET... > THIRD_PARTY_LICENSES.txt
 
 Run it in the repository, so that rustup picks the pinned toolchain.
 """
@@ -47,25 +48,16 @@ later. Its text is in the file LICENSE next to this one.
 
 
 def linked_packages(root: Path, cargo: str, target: str) -> dict:
-    """Packages reachable from stabilis-ffi through normal (non-dev, non-build) dependencies."""
-    meta = json.loads(subprocess.run(
-        [cargo, "metadata", "--locked", "--format-version", "1", "--manifest-path", str(root / "Cargo.toml"),
-         "--filter-platform", target],
-        check=True, capture_output=True, text=True).stdout)
-    packages = {p["id"]: p for p in meta["packages"]}
-    nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
-    start = next(p["id"] for p in meta["packages"] if p["name"] == "stabilis-ffi")
-    seen, stack = set(), [start]
-    while stack:
-        pid = stack.pop()
-        if pid in seen:
-            continue
-        seen.add(pid)
-        for dep in nodes[pid]["deps"]:
-            if any(kind["kind"] is None for kind in dep["dep_kinds"]):
-                stack.append(dep["pkg"])
+    """Packages stabilis-ffi is built from on this target, without those of builds and tests."""
+    def ask(*args: str) -> str:
+        return subprocess.run([cargo, *args, "--locked", "--manifest-path", str(root / "Cargo.toml")],
+                              check=True, capture_output=True, encoding="utf-8").stdout
+
+    tree = ask("tree", "--package", "stabilis-ffi", "--target", target, "--edges", "normal", "--prefix", "none")
+    linked = {tuple(line.split()[:2]) for line in tree.splitlines()}  # "serde v1.0.229 (…)"
+    meta = json.loads(ask("metadata", "--format-version", "1", "--filter-platform", target))
     members = set(meta["workspace_members"])
-    return {pid: packages[pid] for pid in seen if pid not in members}
+    return {p["id"]: p for p in meta["packages"] if (p["name"], f"v{p['version']}") in linked and p["id"] not in members}
 
 
 def license_files(manifest: str) -> list[Path]:
@@ -86,27 +78,29 @@ def source_url(package: dict) -> str | None:
 
 def rust_library(cargo: str) -> str:
     """Notice for the standard library, with the license texts of the toolchain in use."""
-    rustc = str(Path(cargo).with_name("rustc"))
+    rustc = str(Path(cargo).with_stem("rustc"))
 
     def ask(*args: str) -> str:
-        return subprocess.run([rustc, *args], check=True, capture_output=True, text=True).stdout.strip()
+        return subprocess.run([rustc, *args], check=True, capture_output=True, encoding="utf-8").stdout.strip()
 
     version = ask("--version").split()[1]
     texts = Path(ask("--print", "sysroot")) / "share" / "doc" / "rust" / "licenses"
-    mit = (texts / "MIT.txt").read_text().replace("<year> <copyright holders>", "The Rust Project Contributors")
+    mit = (texts / "MIT.txt").read_text(encoding="utf-8").replace("<year> <copyright holders>", "The Rust Project Contributors")
     return (f"Rust standard library {version} (MIT OR Apache-2.0)\n"
             "Copyright (c) The Rust Project Contributors\n"
             f"Source: https://github.com/rust-lang/rust/tree/{version}/library\n"
             "The library itself contains code of other projects; their notices are in the\n"
             "file RUST_LIBRARY_LICENSES.html next to this one. It also contains addr2line\n"
             "(Apache-2.0 OR MIT), https://github.com/gimli-rs/addr2line.\n"
-            f"\n--- MIT ---\n{mit}\n--- Apache-2.0 ---\n{(texts / 'Apache-2.0.txt').read_text()}")
+            f"\n--- MIT ---\n{mit}\n--- Apache-2.0 ---\n{(texts / 'Apache-2.0.txt').read_text(encoding='utf-8')}")
 
 
 def main() -> int:
-    root, version, cargo = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3]
+    if len(sys.argv) < 5:
+        sys.exit("usage: third_party_licenses.py REPO VERSION CARGO TARGET...")
+    root, version, cargo, targets = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3], sys.argv[4:]
     packages = {}
-    for target in ("aarch64-apple-darwin", "x86_64-apple-darwin"):
+    for target in targets:
         packages.update(linked_packages(root, cargo, target))
     out = sys.stdout
     out.reconfigure(encoding="utf-8")
@@ -119,7 +113,15 @@ def main() -> int:
     out.write(f"{RULE}\n{rust_library(cargo)}\n")
     out.write(f"{RULE}\nOpenFX API headers 1.4 (BSD-3-Clause)\n"
               "Source: https://github.com/AcademySoftwareFoundation/openfx\n\n"
-              f"{openfx.read_text()}\n")
+              f"{openfx.read_text(encoding='utf-8')}\n")
+    if not all(target.endswith("-apple-darwin") for target in targets):  # macOS draws text with its own font
+        font = root / "crates" / "ffi" / "fonts" / "LICENSE.txt"
+        out.write(f"{RULE}\nInter Display font (OFL-1.1)\nSource: https://github.com/rsms/inter\n\n"
+                  f"{font.read_text(encoding='utf-8')}\n")
+    if any("-linux-" in target for target in targets):
+        out.write(f"{RULE}\nGNU C++ library and libgcc (GPL-3.0-or-later WITH GCC-exception-3.1)\n"
+                  "Source: https://gcc.gnu.org\n\nThe license is in the file LICENSE next to this one, the exception at\n"
+                  "https://www.gnu.org/licenses/gcc-exception-3.1.html\n\n")
     for p in sorted(packages.values(), key=lambda p: (p["name"], p["version"])):
         out.write(f"{RULE}\n{p['name']} {p['version']} ({p.get('license') or 'see files'})\n")
         if p.get("authors"):
@@ -130,7 +132,7 @@ def main() -> int:
         if not files:
             out.write("(The crate ships no license file; its license is the standard text of the expression above.)\n")
         for f in files:
-            out.write(f"\n--- {f.name} ---\n{f.read_text(errors='replace')}\n")
+            out.write(f"\n--- {f.name} ---\n{f.read_text(encoding='utf-8', errors='replace')}\n")
         out.write("\n")
     return 0
 

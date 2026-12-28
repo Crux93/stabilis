@@ -12,6 +12,7 @@ publish = false
 [workspace.dependencies]
 stabilis-core = { path = "crates/core" }
 stabilis-sony = { path = "crates/sony" }
+ab_glyph = { version = "0.2.33", default-features = false, features = ["std"] }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 nalgebra = "0.35"

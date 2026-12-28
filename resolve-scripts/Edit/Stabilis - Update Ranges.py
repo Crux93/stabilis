@@ -2,18 +2,21 @@
 """Stabilis: save which parts of each file are on the current timeline.
 
 On the Edit and Color pages Resolve does not tell an effect the clip's in and
-out points. This script records them in
-~/Library/Application Support/Stabilis/ranges.json, and the Stabilis effect then
-chooses its crop for those parts only, so a shaky start of the recording that
-is not on the timeline does not enlarge the crop.
+out points. This script records them in the file ranges.json (see ranges_path), and
+the Stabilis effect then chooses its crop for those parts only, so a shaky start
+of the recording that is not on the timeline does not enlarge the crop.
 
-The Stabilis window (Workspace > Workflow Integrations > Stabilis) keeps this
-file up to date by itself. Run this script after editing when you do not want
-to keep it running. Both need DaVinci Resolve Studio.
+On macOS and Windows the Stabilis window (Workspace > Workflow Integrations >
+Stabilis) keeps this file up to date by itself. Run this script after editing
+when you do not want to keep it running, and on Linux, where Resolve has no
+workflow integrations. Both need DaVinci Resolve Studio.
 
 The format of the file and the rules are the same as in
 resolve-integration/io.github.hocide.stabilis/ranges.js, where they are
 described; resolve-integration/test/update-cases.json checks both.
+
+The text of the scripts is plain ASCII: we could not check with which encoding
+Resolve reads them on Windows.
 """
 
 import json
@@ -21,10 +24,31 @@ import math
 import os
 import re
 import subprocess
+import sys
 from datetime import datetime, timezone
+from time import sleep
 
-RANGES_FILE = os.path.expanduser("~/Library/Application Support/Stabilis/ranges.json")
 KEEP_SECONDS = 90 * 24 * 3600
+
+
+def ranges_path(platform=sys.platform, env=os.environ, home=os.path.expanduser("~")):
+    """The ranges file, in the same place as in ofx/shell/platform.h."""
+    if platform == "win32":
+        folder = [env["LOCALAPPDATA"]]
+    elif platform == "darwin":
+        folder = [home, "Library", "Application Support"]
+    else:
+        folder = [home, ".local", "share"]
+    return os.path.join(*folder, "Stabilis", "ranges.json")
+
+
+def folder_name(platform=sys.platform):
+    """The folder of the ranges file, for a message to the user."""
+    if platform == "win32":
+        return "%LOCALAPPDATA%\\Stabilis"
+    if platform == "darwin":
+        return "Library > Application Support > Stabilis in your home folder"
+    return ".local/share/Stabilis in your home folder"
 
 
 def is_camera_file(path):
@@ -66,11 +90,12 @@ def union(timelines, frames, current_key):
 
 
 def age(iso, now):
-    """Seconds since an ISO time; infinity when it is missing or not a time."""
+    """Seconds since an ISO time in UTC; infinity when it is missing or not a time."""
     try:
-        return now - datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
-    except (AttributeError, ValueError):
+        time = datetime.strptime(str(iso)[:19], "%Y-%m-%dT%H:%M:%S")  # fromisoformat needs Python 3.7
+    except ValueError:
         return math.inf
+    return now - time.replace(tzinfo=timezone.utc).timestamp()
 
 
 def update(files, current, now):
@@ -162,7 +187,7 @@ def is_valid(data):
 
 
 def load(ranges_file):
-    """Reads "files". A file that cannot be read is kept as ranges.bad.json; returns (files, damaged)."""
+    """Reads "files". A file that makes no sense is kept as ranges.bad.json; returns (files, damaged)."""
     try:
         with open(ranges_file, encoding="utf-8") as f:
             data = json.load(f)
@@ -170,6 +195,8 @@ def load(ranges_file):
             return data["files"], False
     except FileNotFoundError:
         return {}, False
+    except PermissionError:
+        raise  # in use, see save
     except (OSError, ValueError):
         pass
     os.replace(ranges_file, os.path.join(os.path.dirname(ranges_file), "ranges.bad.json"))
@@ -197,20 +224,30 @@ def save(ranges_file, current, now=None):
     """Brings the file up to date with the current timeline; returns (changed, damaged).
 
     It is written only when something in it changed, because every write makes the effect plan again.
+
+    On Windows a file can be neither read nor replaced in a moment when another program has it
+    open: the effect, the integration or a virus scanner. Then this tries again for a second, each
+    time from reading the file on, because the integration may just have written something new.
     """
-    files, damaged = load(ranges_file)
-    updated = update(files, current, datetime.now().timestamp() if now is None else now)
-    changed = json.dumps(updated) != json.dumps(files)
-    if changed:
-        store(ranges_file, updated)
-    return changed, damaged
+    for tries_left in reversed(range(10)):
+        try:
+            files, damaged = load(ranges_file)
+            updated = update(files, current, datetime.now().timestamp() if now is None else now)
+            changed = json.dumps(updated) != json.dumps(files)
+            if changed:
+                store(ranges_file, updated)
+            return changed, damaged
+        except PermissionError:
+            if not tries_left:
+                raise
+            sleep(0.1)
 
 
 def count(n, what):
     return f"{n} {what}{'' if n == 1 else 's'}"
 
 
-def run(resolve, ranges_file=RANGES_FILE):
+def run(resolve, ranges_file=ranges_path()):
     """Updates the file; returns the report: (summary lines, one line per file)."""
     project = resolve.GetProjectManager().GetCurrentProject()
     timeline = project.GetCurrentTimeline() if project else None
@@ -223,12 +260,12 @@ def run(resolve, ranges_file=RANGES_FILE):
         changed, damaged = save(ranges_file, current)
     except OSError as e:
         return ["Could not save the ranges file. Check that the disk is not full and that you may write to the "
-                f"folder Library > Application Support > Stabilis in your home folder. ({e})"], []
+                f"folder {folder_name()}. ({e})"], []
     if files:
         done = "Saved" if changed else "Already up to date"
-        summary = [f"{done}: {count(len(files), 'file')} on the timeline “{timeline.GetName()}”."]
+        summary = [f"{done}: {count(len(files), 'file')} on the timeline \"{timeline.GetName()}\"."]
     else:
-        summary = [f"There are no .mp4 or .mxf clips on the timeline “{timeline.GetName()}”."]
+        summary = [f"There are no .mp4 or .mxf clips on the timeline \"{timeline.GetName()}\"."]
     if nested:
         what = ("1 clip is a compound clip, a multicam clip or a nested timeline." if nested == 1
                 else f"{nested} clips are compound clips, multicam clips or nested timelines.")
@@ -271,26 +308,45 @@ def show_window(text):
     window.Hide()
 
 
-def show_dialog(text):
-    """A plain macOS dialog; the text goes in as an argument, so nothing in it can be run."""
-    dialog = 'display dialog (item 1 of argv) with title "Stabilis" buttons {"OK"} default button 1'
-    subprocess.run(["/usr/bin/osascript", "-e", f"on run argv\n{dialog}\nend run", "--", text],
-                   check=False, capture_output=True)
+def show_dialog(text, platform=sys.platform):
+    """A plain message window of the system; the text goes in as an argument, so nothing in it can be run."""
+    if platform == "win32":
+        import ctypes  # not needed elsewhere
+
+        ctypes.windll.user32.MessageBoxW(None, text, "Stabilis", 0x10040)  # MB_SETFOREGROUND, MB_ICONINFORMATION
+        return
+    if platform == "darwin":
+        dialog = 'display dialog (item 1 of argv) with title "Stabilis" buttons {"OK"} default button 1'
+        command = ["/usr/bin/osascript", "-e", f"on run argv\n{dialog}\nend run", "--", text]
+    else:
+        command = ["zenity", "--info", "--no-markup", "--title=Stabilis", f"--text={text}"]
+    try:
+        subprocess.run(command, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except FileNotFoundError:
+        pass  # a Linux desktop without zenity: the report is in the Console
+
+
+def log(text):
+    """Prints to the Console, with "?" for letters that its encoding does not have."""
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        print(text.encode("ascii", "replace").decode("ascii"))
 
 
 def show(resolve, summary, lines):
     """Prints the whole report to the Console and shows it in a window."""
-    print("\n".join(["Stabilis", *summary, *lines]))
+    log("\n".join(["Stabilis", *summary, *lines]))
     try:
         # Resolve's window toolkit works only in Studio; elsewhere it opens a "requires Studio" prompt
         if "Studio" in resolve.GetProductName():
             show_window("\n".join([*summary, "", *lines]).strip())
             return
     except Exception as e:  # the report must still be seen
-        print(f"Stabilis: no window ({e})")
+        log(f"Stabilis: no window ({e})")
     short = lines[:10]  # the dialog does not scroll
     if len(lines) > len(short):
-        short.append(f"… and {len(lines) - len(short)} more. The full list is in Workspace > Console.")
+        short.append(f"... and {len(lines) - len(short)} more. The full list is in Workspace > Console.")
     show_dialog("\n".join([*summary, "", *short]).strip())
 
 

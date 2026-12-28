@@ -14,3 +14,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 serde_json.workspace = true
 stabilis-core.workspace = true
 stabilis-sony.workspace = true
+
+# Draws the text of the strip (src/text.rs); macOS has CoreText for it and needs this only in tests
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+ab_glyph.workspace = true
+
+[dev-dependencies]
+ab_glyph.workspace = true

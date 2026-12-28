@@ -26,6 +26,8 @@ use memo::Memo;
 mod info;
 mod memo;
 mod ranges;
+#[cfg(any(test, not(target_os = "macos")))]
+mod text;
 
 /// Status codes returned by the exports.
 pub const STABILIS_OK: c_int = 0;
@@ -34,6 +36,18 @@ pub const STABILIS_ERROR: c_int = 1;
 pub const STABILIS_ERROR_FILE: c_int = 2;
 /// The picture has another shape than the clip (a timeline with another aspect ratio).
 pub const STABILIS_ERROR_SHAPE: c_int = 3;
+
+/// The plugin's log, as a user finds it (`ofx/shell/platform.h`).
+const LOG: &str = if cfg!(target_os = "macos") {
+    "~/Library/Logs/Stabilis/stabilis.log"
+} else if cfg!(windows) {
+    r"%LOCALAPPDATA%\Stabilis\Logs\stabilis.log"
+} else {
+    "~/.local/share/Stabilis/Logs/stabilis.log"
+};
+
+const NOT_UTF8: &str = "The path of the source file cannot be read (it is not UTF-8). Use only plain \
+     letters and digits in the names of the file and its folders.";
 
 /// A failed call: a code for the shell and a sentence for the user.
 #[derive(Debug, Clone, PartialEq)]
@@ -190,9 +204,10 @@ fn guarded<T>(fallback: T, f: impl FnOnce() -> Result<T, Error>) -> T {
         }
         Err(_) => {
             set_error(
-                &"Something went wrong inside Stabilis. Please report it and attach the log \
-                 (~/Library/Logs/Stabilis/stabilis.log)."
-                    .into(),
+                &format!(
+                    "Something went wrong inside Stabilis. Please report it and attach the log ({LOG})."
+                )
+                .into(),
             );
             fallback
         }
@@ -428,7 +443,7 @@ pub unsafe extern "C" fn stabilis_open(
         }
         let path = unsafe { CStr::from_ptr(path) }
             .to_str()
-            .map_err(|_| "path is not UTF-8")?;
+            .map_err(|_| NOT_UTF8)?;
         let params = unsafe { *params };
         Ok(Arc::into_raw(open(path, &params)?))
     })
@@ -518,7 +533,7 @@ pub unsafe extern "C" fn stabilis_recorded_focal_length(path: *const c_char) -> 
         }
         let path = unsafe { CStr::from_ptr(path) }
             .to_str()
-            .map_err(|_| "path is not UTF-8")?;
+            .map_err(|_| NOT_UTF8)?;
         let file = FileId::of(path)?;
         let Some(known) = known_files().get(&file).cloned() else {
             return Ok(std::ptr::null());

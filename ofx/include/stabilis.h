@@ -54,8 +54,8 @@ const char* stabilis_describe(const StabilisClip* clip);
 // this thread.
 const char* stabilis_recorded_focal_length(const char* path);
 
-// Version of the timeline ranges file in use (~/Library/Application Support/Stabilis/ranges.json,
-// written by the Stabilis workflow integration or script; 0 if there is none). A clip opened with
+// Version of the timeline ranges file in use (ranges.json, written by the Stabilis workflow
+// integration or script; ofx/shell/platform.h lists where it is; 0 if there is none). A clip opened with
 // automatic ranges is out of date when this changes. A new version is taken over only when this
 // has not been called for about 2 s: call it for every rendered frame, so that a crop does not
 // change during a render (it can if single frames take longer than that).

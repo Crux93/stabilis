@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What Windows shows on the Details page of the plugin's file.
+
+#include <winver.h>
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+PRODUCTVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_DLL
+FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"  // English, Unicode
+        BEGIN
+            VALUE "CompanyName", "Hocide"
+            VALUE "FileDescription", "Stabilis, an OpenFX plugin for DaVinci Resolve"
+            VALUE "FileVersion", "@PROJECT_VERSION@"
+            VALUE "InternalName", "Stabilis"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Hocide. Free software: GPL-3.0-or-later. Source code: https://github.com/Hocide/stabilis/tree/v@PROJECT_VERSION@"
+            VALUE "OriginalFilename", "Stabilis.ofx"
+            VALUE "ProductName", "Stabilis"
+            VALUE "ProductVersion", "@PROJECT_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

@@ -187,10 +187,20 @@ pub enum ReadError {
 
 impl ReadError {
     pub fn io(e: &io::Error) -> Self {
-        Self::File(if e.kind() == io::ErrorKind::NotFound {
-            "The source file cannot be found. Check that its drive is connected.".to_owned()
-        } else {
-            format!("The source file cannot be read ({e}).")
+        /// Another program has opened the file and shares it with nobody.
+        const SHARING_VIOLATION: i32 = 32;
+        Self::File(match (e.kind(), e.raw_os_error()) {
+            (io::ErrorKind::NotFound, _) => {
+                "The source file cannot be found. Check that its drive is connected.".to_owned()
+            }
+            (_, Some(SHARING_VIOLATION)) if cfg!(windows) => {
+                "The source file is in use by another program.".to_owned()
+            }
+            // Windows words its errors in the language of the system
+            (kind, Some(code)) if cfg!(windows) => {
+                format!("The source file cannot be read ({kind}, Windows error {code}).")
+            }
+            _ => format!("The source file cannot be read ({e})."),
         })
     }
 }
@@ -591,6 +601,31 @@ mod tests {
             other.unwrap_err(),
             ReadError::Clip(NOT_AN_ORIGINAL.to_owned())
         );
+    }
+
+    #[test]
+    fn a_file_that_another_program_has_open_can_be_read() {
+        let path =
+            std::env::temp_dir().join(format!("stabilis-żółw-映像-{}.mp4", std::process::id()));
+        std::fs::write(&path, "not a clip").unwrap();
+        let read = || read_clip(&path).unwrap_err();
+        let writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        assert_eq!(read(), ReadError::Clip(NOT_AN_ORIGINAL.to_owned()));
+        drop(writer);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let mut options = std::fs::OpenOptions::new();
+            // FILE_SHARE_READ, as a program that plays the file opens it
+            let player = options.read(true).share_mode(1).open(&path).unwrap();
+            assert_eq!(read(), ReadError::Clip(NOT_AN_ORIGINAL.to_owned()));
+            drop(player);
+            let alone = options.share_mode(0).open(&path).unwrap();
+            let text = "The source file is in use by another program.";
+            assert_eq!(read(), ReadError::File(text.to_owned()));
+            drop(alone);
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

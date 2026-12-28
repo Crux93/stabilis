@@ -180,6 +180,27 @@
    }
   },
   {
+   "name": "a Windows path stays exactly as Resolve gives it",
+   "files": {
+    "D:\\Video\\Zażółć\\C0001.MP4": {"ranges": [[0, 99]], "frames": 876, "timelines": {
+     "p1/t2": {"ranges": [[0, 99]], "timeline": "Teaser", "project": "Film", "seen": "2026-12-28T10:00:00Z"}
+    }}
+   },
+   "current": {"key": "p1/t1", "timeline": "Edit", "project": "Film", "files": {
+    "D:\\Video\\Zażółć\\C0001.MP4": {"ranges": [[300, 599]], "frames": 876},
+    "\\\\nas\\Video\\C0002.mxf": {"ranges": [[5, 9]], "frames": 100}
+   }},
+   "expected": {
+    "D:\\Video\\Zażółć\\C0001.MP4": {"ranges": [[0, 99], [300, 599]], "frames": 876, "timelines": {
+     "p1/t2": {"ranges": [[0, 99]], "timeline": "Teaser", "project": "Film", "seen": "2026-12-28T10:00:00Z"},
+     "p1/t1": {"ranges": [[300, 599]], "timeline": "Edit", "project": "Film", "seen": "2026-12-28T10:00:00Z"}
+    }},
+    "\\\\nas\\Video\\C0002.mxf": {"ranges": [[5, 9]], "frames": 100, "timelines": {
+     "p1/t1": {"ranges": [[5, 9]], "timeline": "Edit", "project": "Film", "seen": "2026-12-28T10:00:00Z"}
+    }}
+   }
+  },
+  {
    "name": "entries from before 0.2: replaced when the file is seen, kept for 90 days otherwise, only .mp4 and .mxf",
    "files": {
     "/v/C0001.MP4": {"ranges": [[0, 875]], "timeline": "Edit", "project": "Film", "updated": "2026-12-20T10:51:34.203Z"},

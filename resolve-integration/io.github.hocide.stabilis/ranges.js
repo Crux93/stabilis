@@ -18,6 +18,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { setTimeout: sleep } = require('timers/promises');
 
 const KEEP_MS = 90 * 24 * 3600 * 1000;
 
@@ -144,13 +145,20 @@ function isValid(data) {
             Object.values(entry.timelines).every((t) => hasRanges(t) && typeof t.seen === 'string'))));
 }
 
-// Reads "files". A file that cannot be read is kept as ranges.bad.json next to it, and damaged is true.
+// On Windows a file can be neither read nor replaced in a moment when another program has it
+// open: the effect, the script or a virus scanner.
+function isInUse(error) {
+    return ['EPERM', 'EACCES', 'EBUSY'].includes(error.code);
+}
+
+// Reads "files". A file that makes no sense is kept as ranges.bad.json next to it, and damaged is true.
 function load(rangesFile) {
     try {
         const data = JSON.parse(fs.readFileSync(rangesFile, 'utf8'));
         if (isValid(data)) return { files: data.files, damaged: false };
     } catch (e) {
         if (e.code === 'ENOENT') return { files: {}, damaged: false };
+        if (isInUse(e)) throw e;
     }
     fs.renameSync(rangesFile, path.join(path.dirname(rangesFile), 'ranges.bad.json'));
     return { files: {}, damaged: true };
@@ -172,12 +180,21 @@ function store(rangesFile, files) {
 
 // Brings the file up to date with the current timeline. It is written only when
 // something in it changed, because every write makes the effect plan again.
-function save(rangesFile, current, now = Date.now()) {
-    const { files, damaged } = load(rangesFile);
-    const updated = update(files, current, now);
-    const changed = JSON.stringify(updated) !== JSON.stringify(files);
-    if (changed) store(rangesFile, updated);
-    return { changed, damaged };
+// A file in use is tried again for a second, each time from reading it on:
+// it may be the script that has just written something new.
+async function save(rangesFile, current, now = Date.now()) {
+    for (let tries = 10; ; tries--) {
+        try {
+            const { files, damaged } = load(rangesFile);
+            const updated = update(files, current, now);
+            const changed = JSON.stringify(updated) !== JSON.stringify(files);
+            if (changed) store(rangesFile, updated);
+            return { changed, damaged };
+        } catch (e) {
+            if (tries === 1 || !isInUse(e)) throw e;
+        }
+        await sleep(100);
+    }
 }
 
 module.exports = { merge, update, readTimeline, load, store, save };

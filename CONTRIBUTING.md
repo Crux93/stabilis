@@ -96,7 +96,7 @@ To make a release:
 
 - **No footage in the repository**, not even short clips. Test fixtures are small files with computed numbers. Put a link to a clip in the pull request if you may share it.
 - **No reverse engineering of camera makers' software.** Do not disassemble or decompile it, and do not send code or tables taken from it. You may use the metadata in the files, published documents, open source code and your own measurements.
-- **Name the origin of ported code.** Write the project, file, commit, license and copyright line in a comment, and add them to `packaging/macos/third_party_licenses.py`. The license must be compatible with GPL-3.0-or-later.
+- **Name the origin of ported code.** Write the project, file, commit, license and copyright line in a comment, and add them to `packaging/third_party_licenses.py`. The license must be compatible with GPL-3.0-or-later.
 - **License header.** Every source file starts with `SPDX-License-Identifier: GPL-3.0-or-later`. By sending a contribution you agree to publish it under this license.
 - **Names.** Do not use names of camera makers or their products in the names of plugins, installers, settings or installed files.
 - **Plain English** in everything a user reads: short sentences, and no claim that was not measured.

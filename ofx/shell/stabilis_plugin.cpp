@@ -658,7 +658,9 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle in_args) {
         refused = "DaVinci Resolve asked for a picture of another size than the one it handed over.";
     } else {
         static std::atomic<bool> logged{false};  // effect previews in Resolve get no file: once per session is enough
-        if (!logged.exchange(true)) log_line("no source file path from the host (time %.2f)", time);
+        if (!logged.exchange(true))
+            log_line("no source file path from the host (time %.2f, %s)", time,
+                     has_src_frame ? ("SrcFrame " + std::to_string(src_frame)).c_str() : "no SrcFrame");
         if (show_info)
             refused = "DaVinci Resolve does not say which file this is. Put Stabilis on the camera clip itself.";
     }
@@ -748,6 +750,7 @@ OfxStatus dispatch_action(const char* action, const void* handle, OfxPropertySet
         g_effect = static_cast<const OfxImageEffectSuiteV1*>(g_host->fetchSuite(g_host->host, kOfxImageEffectSuite, 1));
         g_param = static_cast<const OfxParameterSuiteV1*>(g_host->fetchSuite(g_host->host, kOfxParameterSuite, 1));
         if (!g_prop || !g_effect || !g_param) return kOfxStatErrMissingHostFeature;
+        platform::stay_loaded();
         log_session();
         return kOfxStatOK;
     }

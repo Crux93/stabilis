@@ -78,6 +78,15 @@ void make_folder(const std::string& path) {
 
 }  // namespace
 
+void stay_loaded() {
+#if defined(_WIN32)
+    HMODULE module = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                       reinterpret_cast<LPCWSTR>(&stay_loaded), &module);
+#endif
+    // Linux: the linker flag -z nodelete does it. On macOS nothing is done.
+}
+
 std::string log_folder() {
 #if defined(__APPLE__)
     const std::string base = home(), parts[] = {"/Library", "/Logs", "/Stabilis"};

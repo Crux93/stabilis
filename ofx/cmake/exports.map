@@ -1,0 +1,10 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+   What the Linux plugin exports: the two OpenFX functions. Everything else, also the static C++
+   library in it, stays local, so that nothing of it is replaced by a library of the host. */
+{
+    global:
+        OfxGetNumberOfPlugins;
+        OfxGetPlugin;
+    local:
+        *;
+};

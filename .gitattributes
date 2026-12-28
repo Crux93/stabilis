@@ -1,0 +1,2 @@
+# The scripts are run by bash on every system, and the test clips are compared byte by byte.
+* text=auto eol=lf

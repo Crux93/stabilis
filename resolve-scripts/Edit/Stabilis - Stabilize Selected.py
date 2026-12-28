@@ -15,6 +15,7 @@ Resolve Studio.
 """
 
 import subprocess
+import sys
 
 PLUGIN_ID = "ofx.io.github.hocide.stabilis"
 # File frames of the clip's first and last frame: the composition's render
@@ -161,26 +162,45 @@ def show_window(text):
     window.Hide()
 
 
-def show_dialog(text):
-    """A plain macOS dialog; the text goes in as an argument, so nothing in it can be run."""
-    dialog = 'display dialog (item 1 of argv) with title "Stabilis" buttons {"OK"} default button 1'
-    subprocess.run(["/usr/bin/osascript", "-e", f"on run argv\n{dialog}\nend run", "--", text],
-                   check=False, capture_output=True)
+def show_dialog(text, platform=sys.platform):
+    """A plain message window of the system; the text goes in as an argument, so nothing in it can be run."""
+    if platform == "win32":
+        import ctypes  # not needed elsewhere
+
+        ctypes.windll.user32.MessageBoxW(None, text, "Stabilis", 0x10040)  # MB_SETFOREGROUND, MB_ICONINFORMATION
+        return
+    if platform == "darwin":
+        dialog = 'display dialog (item 1 of argv) with title "Stabilis" buttons {"OK"} default button 1'
+        command = ["/usr/bin/osascript", "-e", f"on run argv\n{dialog}\nend run", "--", text]
+    else:
+        command = ["zenity", "--info", "--no-markup", "--title=Stabilis", f"--text={text}"]
+    try:
+        subprocess.run(command, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except FileNotFoundError:
+        pass  # a Linux desktop without zenity: the report is in the Console
+
+
+def log(text):
+    """Prints to the Console, with "?" for letters that its encoding does not have."""
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        print(text.encode("ascii", "replace").decode("ascii"))
 
 
 def show(resolve, summary, lines):
     """Prints the whole report to the Console and shows it in a window."""
-    print("\n".join(["Stabilis", *summary, *lines]))
+    log("\n".join(["Stabilis", *summary, *lines]))
     try:
         # Resolve's window toolkit works only in Studio; elsewhere it opens a "requires Studio" prompt
         if "Studio" in resolve.GetProductName():
             show_window("\n".join([*summary, "", *lines]).strip())
             return
     except Exception as e:  # the report must still be seen
-        print(f"Stabilis: no window ({e})")
+        log(f"Stabilis: no window ({e})")
     short = lines[:10]  # the dialog does not scroll
     if len(lines) > len(short):
-        short.append(f"… and {len(lines) - len(short)} more. The full list is in Workspace > Console.")
+        short.append(f"... and {len(lines) - len(short)} more. The full list is in Workspace > Console.")
     show_dialog("\n".join([*summary, "", *short]).strip())
 
 

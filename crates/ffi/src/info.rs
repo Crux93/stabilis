@@ -6,6 +6,13 @@ use std::ops::Range;
 use stabilis_core::path::{PathParams, Plan};
 use stabilis_sony::{ClipSummary, OssStatus, SteadyShotMode};
 
+/// How the user writes the timeline ranges file. Resolve has no workflow integrations on Linux.
+const RANGES: &str = if cfg!(target_os = "linux") {
+    "run Workspace > Scripts > Stabilis - Update Ranges on the Edit page"
+} else {
+    "open Workspace > Workflow Integrations > Stabilis"
+};
+
 /// Where the frames that the crop was chosen for come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -87,7 +94,7 @@ impl ClipInfo {
         let chosen = match source {
             Source::WholeFile => format!(
                 "Zoom chosen for the whole file ({frames} frames). For the parts on the timeline only, \
-                 open Workspace > Workflow Integrations > Stabilis (Resolve Studio)"
+                 {RANGES} (Resolve Studio)"
             ),
             Source::Timeline => {
                 format!(

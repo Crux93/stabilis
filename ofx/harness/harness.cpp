@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Out-of-host test for the Stabilis OFX plugin: a minimal OpenFX host that
-// loads the bundle, renders one frame through the CPU path and through a real
-// Metal queue, and checks the geometry against the engine's exact map.
+// loads the plugin, renders one frame through the CPU path and, on macOS,
+// through a real Metal queue, and checks the geometry against the engine's
+// exact map. build.sh builds it with both paths for macOS, ofx/CMakeLists.txt
+// with the CPU path alone for Windows and Linux.
 //
 // The input is a "coordinate image" (R = column, G = row, rows going up), so
 // every output pixel holds the source position the plugin sampled. That is
@@ -12,33 +14,105 @@
 // Resolve's thumbnails are) and with padded rows.
 // Then the strips at the top of the picture: the clip info, and the red one for
 // a frame that is not in the file, a vertical timeline and a missing file, and
-// what the Inspector shows as the recorded focal length on the way.
+// what the Inspector shows as the recorded focal length on the way. Last, the
+// same clip under a path with spaces and letters outside ASCII.
 // For a clip the engine refuses (e.g. no gyro data) it checks only the red
-// strip. HARNESS_BANNER=DIR saves every strip there as NAME.ppm.
+// strip and that path. HARNESS_BANNER=DIR saves every strip there as NAME.ppm.
 //
 //   harness BUNDLE_BINARY CLIP FRAME [FOCAL_MM]
 
-#import <Metal/Metal.h>
-
-#include <dlfcn.h>
-#include <unistd.h>
-
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <map>
 #include <string>
+#include <system_error>
 #include <vector>
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#include <unistd.h>
+#endif
 
 #include "ofxCore.h"
 #include "ofxGPURender.h"
 #include "ofxImageEffect.h"
+#include "platform.h"
 #include "resolve_ext.h"
 #include "stabilis.h"
 
+#if defined(HARNESS_METAL)
+#include "harness_metal.h"
+#endif
+
 namespace {
+
+namespace fs = std::filesystem;
+
+// What differs between the systems. Texts are UTF-8, also those of paths.
+
+#if defined(_WIN32)
+
+using Library = HMODULE;
+
+Library open_library(const fs::path& path) {
+    const Library lib = LoadLibraryW(path.c_str());
+    if (!lib) fprintf(stderr, "LoadLibrary: error %lu\n", GetLastError());
+    return lib;
+}
+
+template <class Function>
+Function* entry_point(Library lib, const char* name) {
+    return reinterpret_cast<Function*>(reinterpret_cast<void*>(GetProcAddress(lib, name)));
+}
+
+void set_home(const fs::path& folder) { SetEnvironmentVariableW(L"LOCALAPPDATA", folder.c_str()); }
+
+unsigned long process_id() { return GetCurrentProcessId(); }
+
+#else
+
+using Library = void*;
+
+Library open_library(const fs::path& path) {
+    const Library lib = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!lib) fprintf(stderr, "dlopen: %s\n", dlerror());
+    return lib;
+}
+
+template <class Function>
+Function* entry_point(Library lib, const char* name) {
+    return reinterpret_cast<Function*>(dlsym(lib, name));
+}
+
+void set_home(const fs::path& folder) { setenv("HOME", folder.c_str(), 1); }
+
+int process_id() { return getpid(); }
+
+#endif
+
+// Makes the clip available at another path: as a symbolic link, on Windows, where not every user
+// may create one, as a hard link or, if the clip is on another drive, as a copy.
+bool place_clip(const fs::path& clip, const fs::path& at) {
+    std::error_code error;
+#if defined(_WIN32)
+    fs::create_hard_link(clip, at, error);
+    if (error) fs::copy_file(clip, at, error);
+#else
+    fs::create_symlink(clip, at, error);
+#endif
+    if (error) printf("  cannot place the clip there: %s\n", error.message().c_str());
+    return !error;
+}
 
 struct Prop {
     std::vector<std::string> s;
@@ -266,15 +340,13 @@ struct Stats {
     double max = 0, sum = 0;
     size_t n = 0;
     void add(double e) { max = std::max(max, e); sum += e; ++n; }
-    double mean() const { return n ? sum / n : 0; }
+    double mean() const { return n ? sum / (double)n : 0; }
 };
 
 // The plugin with one effect instance on one clip.
 struct Host {
     OfxPlugin* plugin = nullptr;
     Effect effect;
-    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-    id<MTLCommandQueue> queue = [device newCommandQueue];
 
     int call(const char* action, PropSet* in = nullptr, bool with_effect = true) {
         return plugin->mainEntry(action, with_effect ? &effect : nullptr, reinterpret_cast<OfxPropertySetHandle>(in),
@@ -313,8 +385,9 @@ struct Host {
                hidden ? "hidden" : "shown", ok ? "" : " (WRONG)");
         return ok;
     }
-    void set_file(const char* path) {
-        propSetString(reinterpret_cast<OfxPropertySetHandle>(&effect.props), kResolvePropSrcFilePath, 0, path);
+    void set_file(const fs::path& path) {
+        propSetString(reinterpret_cast<OfxPropertySetHandle>(&effect.props), kResolvePropSrcFilePath, 0,
+                      path.u8string().c_str());
     }
 };
 
@@ -322,11 +395,15 @@ Host* g_ui = nullptr;  // the host whose parameters the plugin changes
 
 struct Pictures {
     PictureSize size;
-    std::vector<float> in, cpu, metal;
+    std::vector<float> in, cpu, metal;  // `metal` stays empty in a build without that path
     bool ok = false;
 };
 
-// Renders one frame through both paths; the frame comes as SrcFrame, as on the Edit and Color pages.
+double seconds_since(std::chrono::steady_clock::time_point start) {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+
+// Renders one frame through every path; the frame comes as SrcFrame, as on the Edit and Color pages.
 Pictures render(Host& host, int frame, const PictureSize& size) {
     Pictures p{size, {}, {}, {}, false};
     p.in.assign(size.floats(), -7.0f);
@@ -336,7 +413,6 @@ Pictures render(Host& host, int frame, const PictureSize& size) {
             px[0] = (float)x; px[1] = (float)y; px[2] = 0.0f; px[3] = 1.0f;
         }
     p.cpu.assign(p.in.size(), 0.0f);
-    p.metal.assign(p.in.size(), 0.0f);
 
     PropSet args;
     OfxPropertySetHandle a = reinterpret_cast<OfxPropertySetHandle>(&args);
@@ -352,28 +428,25 @@ Pictures render(Host& host, int frame, const PictureSize& size) {
     set_image(source, p.in.data(), size);
     set_image(output, p.cpu.data(), size);
     propSetInt(a, kOfxImageEffectPropMetalEnabled, 0, 0);
-    NSDate* start = [NSDate date];
+    const auto start = std::chrono::steady_clock::now();
     const int cpu = host.call(kOfxImageEffectActionRender, &args);
-    const double cpu_s = -[start timeIntervalSinceNow];
+    printf("  status CPU %d (%.3f s)", cpu, seconds_since(start));
+    p.ok = cpu == kOfxStatOK;
 
-    // Metal path, on a queue of our own (the host's role)
-    const size_t bytes = p.in.size() * sizeof(float);
-    id<MTLBuffer> src = [host.device newBufferWithBytes:p.in.data() length:bytes options:MTLResourceStorageModeShared];
-    id<MTLBuffer> dst = [host.device newBufferWithBytes:p.metal.data()
-                                                 length:bytes
-                                                options:MTLResourceStorageModeShared];
-    set_image(source, (__bridge void*)src, size);
-    set_image(output, (__bridge void*)dst, size);
-    propSetInt(a, kOfxImageEffectPropMetalEnabled, 0, 1);
-    propSetPointer(a, kOfxImageEffectPropMetalCommandQueue, 0, (__bridge void*)host.queue);
-    start = [NSDate date];
-    const int metal = host.call(kOfxImageEffectActionRender, &args);
-    id<MTLCommandBuffer> fence = [host.queue commandBuffer];
-    [fence commit];
-    [fence waitUntilCompleted];
-    printf("  status CPU %d (%.3f s), Metal %d (%.3f s)\n", cpu, cpu_s, metal, -[start timeIntervalSinceNow]);
-    memcpy(p.metal.data(), dst.contents, bytes);
-    p.ok = cpu == kOfxStatOK && metal == kOfxStatOK;
+#if defined(HARNESS_METAL)
+    p.metal.assign(p.in.size(), 0.0f);
+    int metal = kOfxStatFailed;
+    const double metal_s = render_on_metal(p.in, p.metal, [&](void* src, void* dst, void* queue) {
+        set_image(source, src, size);
+        set_image(output, dst, size);
+        propSetInt(a, kOfxImageEffectPropMetalEnabled, 0, 1);
+        propSetPointer(a, kOfxImageEffectPropMetalCommandQueue, 0, queue);
+        metal = host.call(kOfxImageEffectActionRender, &args);
+    });
+    printf(", Metal %d (%.3f s)", metal, metal_s);
+    p.ok = p.ok && metal == kOfxStatOK;
+#endif
+    printf("\n");
     return p;
 }
 
@@ -382,21 +455,23 @@ bool same_row(const std::vector<float>& a, const std::vector<float>& b, const Pi
     return memcmp(&a[at], &b[at], (size_t)size.w * 4 * sizeof(float)) == 0;
 }
 
-// The picture must equal `under` except for a strip across the top, the same on both paths.
+// The picture must equal `under` except for a strip across the top, the same on every path.
 bool check_strip(const char* name, const Pictures& p, const std::vector<float>& under_cpu,
                  const std::vector<float>& under_metal) {
     const PictureSize& size = p.size;
+    const bool metal = !p.metal.empty();
     int rows = 0;  // from the top that differ
     while (rows < size.h && !same_row(p.cpu, under_cpu, size, size.h - 1 - rows)) ++rows;
     bool rest = true, same = true;
     for (int y = 0; y < size.h; ++y) {
         if (y < size.h - rows)
-            rest = rest && same_row(p.cpu, under_cpu, size, y) && same_row(p.metal, under_metal, size, y);
+            rest = rest && same_row(p.cpu, under_cpu, size, y) &&
+                   (!metal || same_row(p.metal, under_metal, size, y));
         else
-            same = same && same_row(p.cpu, p.metal, size, y);
+            same = same && (!metal || same_row(p.cpu, p.metal, size, y));
     }
-    printf("  strip of %d rows, rest of the picture %s, Metal %s CPU\n", rows, rest ? "untouched" : "CHANGED",
-           same ? "=" : "!=");
+    printf("  strip of %d rows, rest of the picture %s%s\n", rows, rest ? "untouched" : "CHANGED",
+           !metal ? "" : same ? ", Metal = CPU" : ", Metal != CPU");
     if (const char* dir = getenv("HARNESS_BANNER")) {
         if (FILE* f = fopen((std::string(dir) + "/" + name + ".ppm").c_str(), "wb")) {
             fprintf(f, "P6\n%d %d\n255\n", size.w, rows);
@@ -415,6 +490,7 @@ bool check_strip(const char* name, const Pictures& p, const std::vector<float>& 
 // Compares the sampled positions with the engine's at every pixel centre.
 bool check_warp(const Pictures& p, const std::vector<float>& exact, int cols, int full_w, int full_h) {
     const PictureSize& size = p.size;
+    const bool metal = !p.metal.empty();
     Stats cpu, metal_vs_cpu;
     const int border = 40;
     const auto expected = [&](double x_full, double y_full, int c) {  // bilinear in the 1 px map, ring of 1
@@ -434,148 +510,165 @@ bool check_warp(const Pictures& p, const std::vector<float>& exact, int cols, in
             if (ex < 8 || ey < 8 || ex > size.w - 9 || ey > size.h - 9) continue;  // filter footprint inside the image
             const size_t at = 4 * ((size_t)y * size.stride() + x);
             cpu.add(std::hypot(p.cpu[at] - ex, p.cpu[at + 1] - ey));
-            metal_vs_cpu.add(std::hypot(p.metal[at] - p.cpu[at], p.metal[at + 1] - p.cpu[at + 1]));
+            if (metal) metal_vs_cpu.add(std::hypot(p.metal[at] - p.cpu[at], p.metal[at + 1] - p.cpu[at + 1]));
         }
     bool padding = true;  // the unused end of every row belongs to the host
     for (int y = 0; y < size.h; ++y)
         for (int i = size.w * 4; i < size.stride() * 4; ++i) {
             const size_t at = (size_t)y * size.stride() * 4 + i;
-            padding = padding && p.cpu[at] == 0.0f && p.metal[at] == 0.0f;
+            padding = padding && p.cpu[at] == 0.0f && (!metal || p.metal[at] == 0.0f);
         }
-    printf("  CPU vs engine: mean %.4f px, max %.4f px over %zu pixels\n", cpu.mean(), cpu.max, cpu.n);
-    printf("  Metal vs CPU:  mean %.5f px, max %.5f px%s\n", metal_vs_cpu.mean(), metal_vs_cpu.max,
-           padding ? "" : "; WROTE INTO THE ROW PADDING");
+    printf("  CPU vs engine: mean %.4f px, max %.4f px over %zu pixels", cpu.mean(), cpu.max, cpu.n);
+    if (metal) printf("\n  Metal vs CPU:  mean %.5f px, max %.5f px", metal_vs_cpu.mean(), metal_vs_cpu.max);
+    printf("%s\n", padding ? "" : "; WROTE INTO THE ROW PADDING");
     return p.ok && cpu.n > 0 && cpu.max < 0.05 && metal_vs_cpu.max < 0.01 && padding;
+}
+
+int run(const std::vector<std::string>& args) {
+    if (args.size() != 4 && args.size() != 5) {
+        fprintf(stderr, "usage: %s BUNDLE_BINARY CLIP FRAME [FOCAL_MM]\n", args.empty() ? "harness" : args[0].c_str());
+        return 2;
+    }
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    const fs::path clip_path = fs::u8path(args[2]);
+    const int W = 3840, H = 2160, frame = atoi(args[3].c_str());
+    const double focal_mm = args.size() == 5 ? atof(args[4].c_str()) : 0.0;  // for a lens that records none
+    // A home of its own: timeline ranges recorded on this computer would give the clip another
+    // crop than its copy, and test runs do not belong into the user's log
+    const fs::path home = fs::temp_directory_path() / "stabilis-harness-home";
+    fs::create_directories(home);
+    set_home(home);
+    printf("log: %s/stabilis.log\n", stabilis::platform::log_folder().c_str());
+    init_suites();
+    propSetString(reinterpret_cast<OfxPropertySetHandle>(&g_host_props), kOfxPropName, 0, "Stabilis harness");
+    OfxHost ofx_host{reinterpret_cast<OfxPropertySetHandle>(&g_host_props), fetchSuite};
+
+    const Library lib = open_library(fs::absolute(fs::u8path(args[1])));
+    if (!lib) return 1;
+    auto* count = entry_point<int()>(lib, "OfxGetNumberOfPlugins");
+    auto* get = entry_point<OfxPlugin*(int)>(lib, "OfxGetPlugin");
+    if (!count || !get) { fprintf(stderr, "not an OpenFX bundle\n"); return 1; }
+    Host host;
+    for (int i = 0; i < count(); ++i)
+        if (!strcmp(get(i)->pluginIdentifier, "io.github.hocide.stabilis")) host.plugin = get(i);
+    if (!host.plugin) { fprintf(stderr, "plugin not found\n"); return 1; }
+    host.plugin->setHost(&ofx_host);
+    g_ui = &host;
+    g_param_changed = [](const char* name) {
+        ++g_ui->changes;
+        g_ui->changed(name, kOfxChangePluginEdited);
+    };
+
+    const int load = host.call(kOfxActionLoad, nullptr, false), describe = host.call(kOfxActionDescribe);
+    PropSet ctx;
+    propSetString(reinterpret_cast<OfxPropertySetHandle>(&ctx), kOfxImageEffectPropContext, 0,
+                  kOfxImageEffectContextFilter);
+    const int in_context = host.call(kOfxImageEffectActionDescribeInContext, &ctx);
+    host.set("focal_length", focal_mm);
+    host.set_file(clip_path);
+    propSetDouble(reinterpret_cast<OfxPropertySetHandle>(&host.effect.clips[kOfxImageEffectSimpleSourceClipName].props),
+                  kOfxImageEffectPropFrameRate, 0, 25.0);
+    const int create = host.call(kOfxActionCreateInstance);
+    printf("load %d, describe %d, in context %d, create %d, version %u.%u\n", load, describe, in_context, create,
+           host.plugin->pluginVersionMajor, host.plugin->pluginVersionMinor);
+    bool all = load == kOfxStatOK && describe == kOfxStatOK && in_context == kOfxStatOK && create == kOfxStatOK;
+    const auto check = [&all](bool ok) {
+        printf("  %s\n", ok ? "ok" : "FAILED");
+        all = all && ok;
+    };
+    const PictureSize full{W, H};
+    const char* unread = "not read yet";
+    check(host.shows_focal_length(unread, true));
+
+    // Expected positions from the engine, at every output pixel centre
+    StabilisParams params{0.5, 1.3, 25.0, (double)W, (double)H, -1, -1, focal_mm};
+    const StabilisClip* clip = stabilis_open(args[2].c_str(), &params);
+    const std::string refusal = clip ? "" : stabilis_last_error();
+    const char* focal_length = stabilis_recorded_focal_length(args[2].c_str());
+    const bool recorded = focal_length && *focal_length;
+    const std::string shown = recorded ? focal_length : "not recorded";
+
+    const fs::path folder = home / std::to_string(process_id());  // for the clip under other paths
+    fs::create_directories(folder);
+    // The clip placed at `path` must give the picture it gives at its own path
+    const auto check_placed = [&](const fs::path& path, const Pictures& expected) {
+        if (!place_clip(fs::absolute(clip_path), path)) return check(false);
+        host.set_file(path);
+        const Pictures p = render(host, frame, full);
+        check(p.ok && p.cpu == expected.cpu);
+        check(host.shows_focal_length(shown, !recorded));
+    };
+    const auto finish = [&](const Pictures& expected, const char* what) {
+        printf("a path with spaces and letters outside ASCII\n");
+        check_placed(folder / fs::u8path("zażółć gęślą – 1.mp4"), expected);
+        std::error_code ignored;
+        fs::remove_all(folder, ignored);
+        check(host.call(kOfxActionDestroyInstance) == kOfxStatOK);
+        printf("%s%s\n", all ? "PASS" : "FAIL", what);
+        return all ? 0 : 1;
+    };
+
+    if (!clip) {
+        printf("the engine refuses the clip: %s\n", refusal.c_str());
+        const Pictures p = render(host, frame, full);
+        check(check_strip("refused", p, p.in, p.in));
+        check(host.shows_focal_length(shown, !recorded));
+        return finish(p, " (refused clip)");
+    }
+    printf("%s\n", stabilis_describe(clip));
+    int cols = 0, rows = 0;
+    stabilis_grid(clip, 1, &cols, &rows);
+    std::vector<float> exact((size_t)2 * cols * rows);
+    stabilis_map(clip, frame, 1, exact.data(), exact.size());
+
+    printf("full size\n");
+    const Pictures plain = render(host, frame, full);
+    check(check_warp(plain, exact, cols, W, H));
+    printf("half size\n");
+    check(check_warp(render(host, frame, {W / 2, H / 2, 0.5, 0.5}), exact, cols, W, H));
+    printf("scaled unequally\n");
+    check(check_warp(render(host, frame, {1000, 560, 1000.0 / W, 560.0 / H}), exact, cols, W, H));
+    printf("padded rows\n");
+    check(check_warp(render(host, frame, {W, H, 1.0, 1.0, 24}), exact, cols, W, H));
+
+    printf("recorded focal length in the Inspector\n");
+    check(host.shows_focal_length(shown, !recorded) && host.changes == 1);  // set once, not for every picture
+    host.set("recorded_focal_length", "");
+    host.changed("recorded_focal_length", kOfxChangeUserEdited);
+    check(host.shows_focal_length(shown, !recorded));
+
+    printf("clip info on the picture\n");
+    host.set("show_info", 1);
+    check(check_strip("info", render(host, frame, full), plain.cpu, plain.metal));
+    host.set("show_info", 0);
+
+    printf("a frame that is not in the file\n");
+    Pictures p = render(host, 90000, full);
+    check(check_strip("not-in-file", p, p.in, p.in));
+    printf("a vertical timeline\n");
+    p = render(host, frame, {1080, 1920});
+    check(check_strip("vertical", p, p.in, p.in));
+    check(host.shows_focal_length(shown, !recorded));
+
+    printf("a file that appears later\n");
+    const fs::path late = folder / "late.mp4";
+    host.set_file(late);
+    p = render(host, frame, full);
+    check(check_strip("missing", p, p.in, p.in));
+    check(host.shows_focal_length(unread, true));
+    check_placed(late, plain);
+    stabilis_close(clip);
+    return finish(plain, "");
 }
 
 }  // namespace
 
-int main(int argc, char** argv) {
-    if (argc != 4 && argc != 5) {
-        fprintf(stderr, "usage: %s BUNDLE_BINARY CLIP FRAME [FOCAL_MM]\n", argv[0]);
-        return 2;
-    }
-    setvbuf(stdout, nullptr, _IONBF, 0);
-    @autoreleasepool {
-        const int W = 3840, H = 2160, frame = atoi(argv[3]);
-        const double focal_mm = argc == 5 ? atof(argv[4]) : 0.0;  // for a lens that records none
-        // A home of its own: timeline ranges recorded on this computer would give the clip another
-        // crop than its copy, and test runs do not belong into the user's log
-        NSString* home = [NSTemporaryDirectory() stringByAppendingPathComponent:@"stabilis-harness-home"];
-        NSString* logs = [home stringByAppendingPathComponent:@"Library/Logs"];
-        [NSFileManager.defaultManager createDirectoryAtPath:logs withIntermediateDirectories:YES attributes:nil error:nil];
-        setenv("HOME", home.fileSystemRepresentation, 1);
-        printf("log: %s/Stabilis/stabilis.log\n", logs.fileSystemRepresentation);
-        init_suites();
-        propSetString(reinterpret_cast<OfxPropertySetHandle>(&g_host_props), kOfxPropName, 0, "Stabilis harness");
-        OfxHost ofx_host{reinterpret_cast<OfxPropertySetHandle>(&g_host_props), fetchSuite};
-
-        void* lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-        if (!lib) { fprintf(stderr, "dlopen: %s\n", dlerror()); return 1; }
-        auto count = reinterpret_cast<int (*)()>(dlsym(lib, "OfxGetNumberOfPlugins"));
-        auto get = reinterpret_cast<OfxPlugin* (*)(int)>(dlsym(lib, "OfxGetPlugin"));
-        if (!count || !get) { fprintf(stderr, "not an OpenFX bundle\n"); return 1; }
-        Host host;
-        for (int i = 0; i < count(); ++i)
-            if (!strcmp(get(i)->pluginIdentifier, "io.github.hocide.stabilis")) host.plugin = get(i);
-        if (!host.plugin) { fprintf(stderr, "plugin not found\n"); return 1; }
-        host.plugin->setHost(&ofx_host);
-        g_ui = &host;
-        g_param_changed = [](const char* name) {
-            ++g_ui->changes;
-            g_ui->changed(name, kOfxChangePluginEdited);
-        };
-
-        const int load = host.call(kOfxActionLoad, nullptr, false), describe = host.call(kOfxActionDescribe);
-        PropSet ctx;
-        propSetString(reinterpret_cast<OfxPropertySetHandle>(&ctx), kOfxImageEffectPropContext, 0,
-                      kOfxImageEffectContextFilter);
-        const int in_context = host.call(kOfxImageEffectActionDescribeInContext, &ctx);
-        host.set("focal_length", focal_mm);
-        host.set_file(argv[2]);
-        propSetDouble(
-            reinterpret_cast<OfxPropertySetHandle>(&host.effect.clips[kOfxImageEffectSimpleSourceClipName].props),
-            kOfxImageEffectPropFrameRate, 0, 25.0);
-        const int create = host.call(kOfxActionCreateInstance);
-        printf("load %d, describe %d, in context %d, create %d, version %u.%u\n", load, describe, in_context, create,
-               host.plugin->pluginVersionMajor, host.plugin->pluginVersionMinor);
-        bool all = load == kOfxStatOK && describe == kOfxStatOK && in_context == kOfxStatOK && create == kOfxStatOK;
-        const auto check = [&all](bool ok) {
-            printf("  %s\n", ok ? "ok" : "FAILED");
-            all = all && ok;
-        };
-        const auto finish = [&](const char* what) {
-            check(host.call(kOfxActionDestroyInstance) == kOfxStatOK);
-            printf("%s%s\n", all ? "PASS" : "FAIL", what);
-            return all ? 0 : 1;
-        };
-        const PictureSize full{W, H};
-        const char* unread = "not read yet";
-        check(host.shows_focal_length(unread, true));
-
-        // Expected positions from the engine, at every output pixel centre
-        StabilisParams params{0.5, 1.3, 25.0, (double)W, (double)H, -1, -1, focal_mm};
-        const StabilisClip* clip = stabilis_open(argv[2], &params);
-        const std::string refusal = clip ? "" : stabilis_last_error();
-        const char* focal_length = stabilis_recorded_focal_length(argv[2]);
-        const bool recorded = focal_length && *focal_length;
-        const std::string shown = recorded ? focal_length : "not recorded";
-        if (!clip) {
-            printf("the engine refuses the clip: %s\n", refusal.c_str());
-            const Pictures p = render(host, frame, full);
-            check(check_strip("refused", p, p.in, p.in));
-            check(host.shows_focal_length(shown, !recorded));
-            return finish(" (refused clip)");
-        }
-        printf("%s\n", stabilis_describe(clip));
-        int cols = 0, rows = 0;
-        stabilis_grid(clip, 1, &cols, &rows);
-        std::vector<float> exact((size_t)2 * cols * rows);
-        stabilis_map(clip, frame, 1, exact.data(), exact.size());
-
-        printf("full size\n");
-        const Pictures plain = render(host, frame, full);
-        check(check_warp(plain, exact, cols, W, H));
-        printf("half size\n");
-        check(check_warp(render(host, frame, {W / 2, H / 2, 0.5, 0.5}), exact, cols, W, H));
-        printf("scaled unequally\n");
-        check(check_warp(render(host, frame, {1000, 560, 1000.0 / W, 560.0 / H}), exact, cols, W, H));
-        printf("padded rows\n");
-        check(check_warp(render(host, frame, {W, H, 1.0, 1.0, 24}), exact, cols, W, H));
-
-        printf("recorded focal length in the Inspector\n");
-        check(host.shows_focal_length(shown, !recorded) && host.changes == 1);  // set once, not for every picture
-        host.set("recorded_focal_length", "");
-        host.changed("recorded_focal_length", kOfxChangeUserEdited);
-        check(host.shows_focal_length(shown, !recorded));
-
-        printf("clip info on the picture\n");
-        host.set("show_info", 1);
-        check(check_strip("info", render(host, frame, full), plain.cpu, plain.metal));
-        host.set("show_info", 0);
-
-        printf("a frame that is not in the file\n");
-        Pictures p = render(host, 90000, full);
-        check(check_strip("not-in-file", p, p.in, p.in));
-        printf("a vertical timeline\n");
-        p = render(host, frame, {1080, 1920});
-        check(check_strip("vertical", p, p.in, p.in));
-        check(host.shows_focal_length(shown, !recorded));
-
-        printf("a file that appears later\n");
-        const std::string late = std::string(NSTemporaryDirectory().UTF8String) + "stabilis-harness-" +
-                                 std::to_string(getpid()) + ".mp4";
-        host.set_file(late.c_str());
-        p = render(host, frame, full);
-        check(check_strip("missing", p, p.in, p.in));
-        check(host.shows_focal_length(unread, true));
-        if (symlink(argv[2], late.c_str()) == 0) {
-            p = render(host, frame, full);
-            check(p.ok && p.cpu == plain.cpu);
-            check(host.shows_focal_length(shown, !recorded));
-            unlink(late.c_str());
-        }
-        stabilis_close(clip);
-        return finish("");
-    }
+#if defined(_WIN32)
+int wmain(int argc, wchar_t** argv) {
+    std::vector<std::string> args;
+    for (int i = 0; i < argc; ++i) args.push_back(fs::path(argv[i]).u8string());
+    return run(args);
 }
+#else
+int main(int argc, char** argv) { return run({argv, argv + argc}); }
+#endif

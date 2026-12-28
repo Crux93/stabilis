@@ -23,6 +23,10 @@
 
 namespace stabilis::platform {
 
+// Keeps the plugin's code in memory until the process ends. The engine's worker threads never end,
+// and a host that unloads the plugin would leave them running in code that is gone.
+void stay_loaded();
+
 // Folder of the log, made if it is missing. Empty if the system names no home folder.
 std::string log_folder();
 

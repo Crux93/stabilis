@@ -3,28 +3,24 @@
 //
 // On the Edit and Color pages Resolve does not tell an effect the clip's in
 // and out points. This small Electron app, run by Resolve (Workspace >
-// Workflow Integrations > Stabilis), keeps
-// ~/Library/Application Support/Stabilis/ranges.json up to date with the file
-// frames of every video piece on the current timeline (ranges.js). The Stabilis
-// effect then chooses its crop for those parts only.
+// Workflow Integrations > Stabilis), keeps ranges.json in the folder of Stabilis
+// (platform.js) up to date with the file frames of every video piece on the
+// current timeline (ranges.js). The Stabilis effect then chooses its crop for
+// those parts only.
 // Closing the window only hides it: the app keeps working until Resolve quits,
 // and choosing it in the menu again shows the window. Without a connection to
 // Resolve there is nothing to keep working, so then closing the window quits.
 
 const { app, BrowserWindow, Menu } = require('electron');
-const { execFileSync } = require('child_process');
 const { Worker } = require('worker_threads');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
+const { places, findProcesses, isRunning } = require('./platform');
 const ranges = require('./ranges');
 const { version } = require('./package.json');
 
 const PLUGIN_ID = 'io.github.hocide.stabilis';
-// Resolve's own module, loaded from its developer folder instead of being copied here
-const MODULE = '/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/' +
-    'Workflow Integrations/Examples/SamplePlugin/WorkflowIntegration.node';
-const FOLDER = path.join(os.homedir(), 'Library', 'Application Support', 'Stabilis');
+const { folder: FOLDER, folderName: FOLDER_NAME, module: MODULE } = places();
 const RANGES_FILE = path.join(FOLDER, 'ranges.json');
 const POLL_MS = 3000;
 
@@ -35,7 +31,7 @@ const SCRIPT_HINT = 'Until this works, run Workspace > Scripts > Stabilis - Upda
 let mainWindow = null;
 let integration = null; // Resolve's module once connected
 let resolve = null;
-let resolvePid = 0;
+let resolvePids = []; // empty: unknown
 let connecting = false;
 let checking = false;
 let checkAgain = false;
@@ -61,27 +57,12 @@ function send() {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('status', shown);
 }
 
-function resolveIsRunning() {
-    if (!resolvePid) return true; // unknown, see watchResolve
-    try {
-        process.kill(resolvePid, 0);
-        return true;
-    } catch {
-        return false;
-    }
-}
-
-function watchResolve() {
-    try {
-        // -a: without it pgrep leaves out its own ancestors, and Resolve is one when it starts this app itself
-        const found = execFileSync('/usr/bin/pgrep', ['-a', '-U', String(os.userInfo().uid), '-x', 'Resolve'],
-            { encoding: 'utf8' });
-        const pids = found.trim().split('\n').map(Number);
-        resolvePid = pids.includes(process.ppid) ? process.ppid : pids[0];
-    } catch {
-        return; // not found: without Resolve the connection fails, and closing the window quits
-    }
-    new Worker(path.join(__dirname, 'watchdog.js'), { workerData: resolvePid }).unref();
+async function watchResolve() {
+    const pids = await findProcesses('Resolve');
+    if (!pids.length) return; // not found: without Resolve the connection fails, and closing the window quits
+    // If none of them started this app, it stays as long as any of them runs
+    resolvePids = pids.includes(process.ppid) ? [process.ppid] : pids;
+    new Worker(path.join(__dirname, 'watchdog.js'), { workerData: resolvePids }).unref();
 }
 
 // Reads the current timeline and saves its ranges.
@@ -109,11 +90,11 @@ async function check() {
 
     let saved;
     try {
-        saved = ranges.save(RANGES_FILE, { ...current, files });
+        saved = await ranges.save(RANGES_FILE, { ...current, files });
     } catch (e) {
         show('error', 'Could not save the ranges file', {
-            notes: ['Check that the disk is not full and that you may write to the folder Library > ' +
-                'Application Support > Stabilis in your home folder. Stabilis keeps trying.'],
+            notes: [`Check that the disk is not full and that you may write to the folder ${FOLDER_NAME}. ` +
+                'Stabilis keeps trying.'],
             details: e.message,
         });
         return;
@@ -211,6 +192,7 @@ async function connect() {
 
 function showWindow() {
     if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();
 }
@@ -238,19 +220,21 @@ app.on('second-instance', () => {
 app.on('activate', showWindow); // a click on the Dock icon
 app.on('before-quit', () => {
     quitting = true;
-    if (integration && resolveIsRunning()) integration.CleanUp();
+    if (integration && (!resolvePids.length || resolvePids.some(isRunning))) integration.CleanUp();
 });
 
 app.whenReady().then(async () => {
     if (!first) return;
-    watchResolve();
+    const watching = watchResolve();
+    // On Windows the menu would be a bar inside the window; copying and closing work without it
     const menus = ['appMenu', 'editMenu', 'windowMenu'].map((role) => ({ role }));
-    Menu.setApplicationMenu(Menu.buildFromTemplate(menus));
+    Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate(menus) : null);
     mainWindow = new BrowserWindow({
         width: 440,
         height: 350,
         useContentSize: true,
         resizable: false,
+        maximizable: false,
         fullscreenable: false,
         title: 'Stabilis',
         webPreferences: { preload: path.join(__dirname, 'preload.js') },
@@ -263,5 +247,6 @@ app.whenReady().then(async () => {
     });
     mainWindow.webContents.on('did-finish-load', send);
     await mainWindow.loadFile(path.join(__dirname, 'index.html'));
+    await watching; // before the first call to Resolve, which can block this thread
     connect();
 });
