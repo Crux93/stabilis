@@ -13,7 +13,7 @@ These are measurements, not documentation from Blackmagic Design. They may help 
 | File frame | `SrcFrame`, exact for effects on clips (see the [exception](#srcframe-is-not-always-a-file-frame)) | OFX time minus the start of the Source clip's frame range |
 | Source file | `SrcFilePath`, at render | `SrcFilePath`, at render only |
 | Picture | timeline size, after the Inspector transform | the source's own size, before the Inspector |
-| The clip's in and out points | not available | not passed, but expressions can link them to parameters |
+| The clip's in and out points | [timeline suite](#the-used-part-of-the-clip-28-december-2026), in OFX time | [timeline suite](#the-used-part-of-the-clip-28-december-2026), in OFX time; expressions can also link them to parameters |
 | Page name | not passed | not passed |
 
 The short names stand for `OfxImageEffectPropSrcFrame` and `OfxImageEffectPropSrcFilePath`, two of the properties Resolve adds to OpenFX. The page name would be `OfxImageEffectPropResolvePage` in the inArgs of `kOfxActionCreateInstance`, but those inArgs were NULL on every page.
@@ -92,7 +92,7 @@ At render Resolve passed no value for the sequential and interactive render stat
 2. **The page can be recognized by `SrcFrame`:** it is there on Edit and Color and missing on Fusion. Resolve 21.1 does not pass the page name.
 3. **`SrcFilePath`:** an effect on a clip has it at render. The previews that Resolve makes while an effect is dragged over the timeline do not, and neither does an effect on a compound clip (measured on 28 December 2026 in Resolve Studio 21.2.2: `SrcFrame` counts the frames of the compound clip and the path is empty). The two cases look the same to a plugin, so Stabilis shows its strip there only when **Show clip info on the picture** is on. The path is byte for byte the clip's "File Path" property in the Media Pool, also with non-ASCII letters, so a script can match the two.
 4. **Geometry:** the effect gets a picture of the timeline's size, after the Inspector transform, and is not told what the transform was. Stabilis assumes the whole source frame, scaled uniformly, and can check only the aspect ratio (tolerance 1%).
-5. **The clip's in and out points are not available.** The range of the Source and Output clips is the whole file (0…875 for 876 frames), and `EffectDuration` is the length of the file.
+5. **The clip's in and out points are not among the properties** (the timeline suite has them, see [below](#the-used-part-of-the-clip-28-december-2026)). The range of the Source and Output clips is the whole file (0…875 for 876 frames), and `EffectDuration` is the length of the file.
 
 **What Stabilis does with this**
 
@@ -115,6 +115,32 @@ At 25 fps, frame 90000 is timecode 01:00:00:00, the usual start of a timeline. S
 The log does not say what kind of timeline item the effect was on. An Adjustment Clip would fit, because its length is not limited by a file, but this has not been confirmed.
 
 **This matters for a plugin that looks things up by frame number.** Checking only whether the frame is past the end of the file is not enough: on a timeline that starts at 00:00:00:00, or with a long file, a timeline frame can be a valid but wrong file frame. In all five instances the reported length gave it away: if the Source clip's range is far longer than the file, do not trust `SrcFrame`. Stabilis then leaves the picture as it is and shows its red strip. It does the same when `SrcFrame` is before the start of the file or more than about a second past its end.
+
+## The used part of the clip (28 December 2026)
+
+Measured in Resolve Studio 21.2.2 on macOS with the probe, at 25 fps: `getTimeBounds` of the standard `OfxTimeLineSuite`, called from the render action, returns the first and the last frame of the clip that are on the timeline. The unit is the OFX time of the render call, so on Edit and Color it is not the file frame when the frame rate or the speed differs.
+
+| Clip | OFX time at the first tested frames | `SrcFrame` | `getTimeBounds` |
+|---|---|---|---|
+| 25p, file frames 100–198 | 103, 149, 195 | 103, 149, 195 | 100–198 |
+| the same file again, frames 300–348 | 303, 324, 345 | the same | 300–348 |
+| 50p, from file frame 200, 99 frames | 103, 149, 195 | 206, 298, 390 | 100–198 |
+| 23.976p, from file frame 48, 103 frames | 54, 102, 150 | 50, 96, 142 | 50–152 |
+| 25p that starts at timecode 10:00:00:00, frames 100–198 | 103, 149, 195 | the same | 100–198 |
+| 25p at 200% speed, from file frame 100, 99 frames | 53, 99, 145 | 106, 198, 290 | 50–148 |
+| 25p at 50% speed, from file frame 100, 99 frames | 203, 249, 295 | 101, 124, 147 | 200–298 |
+| 25p backwards (−100%), file frames 198–100 | 304, 350, 396 | 195, 149, 103 | 301–399 |
+| two clips with a cross dissolve of 20 frames | 203…, 302… | the same | 200–308 and 290–398: with the frames the transition uses |
+| two clips inside a compound clip | 100, 150, 321 | the same | 100–198 and 300–348: the clip inside |
+| Fusion page, 25p, file frames 100–198 | 3, 49, 95 | none | 0–98 |
+| Fusion page, 50p, 99 frames on the timeline | 6, 98 | none | 0–196 |
+
+- The Color page gave the same results for eight clips (trimmed, 50p, 23.976p, start timecode, HD, 50% speed).
+- On the Deliver page three timelines were rendered in full, and every one of 1321 render calls had the range of its clip. One call was a frame past the end: OFX time 153 with the range 50–152, on the 23.976p clip.
+- `getTime` fails on Edit and Color (status 5) and gives 0 on the Fusion page.
+- Not measured: a speed that changes within the clip, a freeze frame, multicam clips, Adjustment Clips, the free edition. For Windows, the authors of another plugin report the same behaviour; for Linux nobody has.
+
+Stabilis does not use this yet.
 
 ## Changing parameters from the plugin (28 December 2026)
 
