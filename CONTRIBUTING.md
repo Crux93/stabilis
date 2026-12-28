@@ -101,8 +101,8 @@ The installers are not signed, so macOS and Windows ask the user to confirm open
 To make a release:
 
 1. Set the version in `Cargo.toml`, run `cargo build`, and add a section for the version to `CHANGELOG.md`. Commit both, together with `Cargo.lock`.
-2. Tag that commit `v<version>` and push the tag. GitHub Actions builds and tests the installers for the three systems and attaches them to a draft release.
-3. Install the package from the draft on a Mac and try it in Resolve. Then publish the draft. The download buttons lead to `Stabilis.pkg`, `Stabilis-Windows.exe` and `Stabilis-Linux.tar.gz` of the latest release, so every release needs all three.
+2. Tag that commit `v<version>` and push the tag, if possible before the commit is on `main`. GitHub Actions builds and tests the installers for the three systems and attaches them to a draft release.
+3. Install the package from the draft on a Mac and try it in Resolve. Then bring the commit to `main` and publish the draft right after that: the README and the guide on `main` describe the published version, and the release notes link to them. The download buttons lead to `Stabilis.pkg`, `Stabilis-Windows.exe` and `Stabilis-Linux.tar.gz` of the latest release, so every release needs all three.
 
 ## Adding a camera
 

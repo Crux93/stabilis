@@ -250,6 +250,11 @@ fn read_with(path: &Path, free: fn() -> Option<FreeMemory>) -> Result<SonyClip, 
         usize::try_from(len).map_err(|_| ReadError::Clip("The file is too large.".to_owned()))?;
     let cancel = Arc::new(AtomicBool::new(false));
     let watch = Watch::default();
+    if !watch.enough_to_start(len, free)
+        && let Some(left) = watch.left.get()
+    {
+        return Err(ReadError::Memory(left));
+    }
     let before_sample = |_| {
         if !watch.enough(free) {
             cancel.store(true, Ordering::Relaxed);

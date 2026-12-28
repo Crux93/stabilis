@@ -88,8 +88,9 @@ kernel void stabilis_warp(device const float4* src [[buffer(0)]],
 
 namespace {
 
-std::mutex g_mutex;
-std::unordered_map<uint64_t, id<MTLComputePipelineState>> g_pipelines;
+// Never destroyed: a host may end the process while one of its threads still renders
+std::mutex& g_mutex = *new std::mutex;
+auto& g_pipelines = *new std::unordered_map<uint64_t, id<MTLComputePipelineState>>;
 
 id<MTLComputePipelineState> pipeline_for(id<MTLDevice> device, const char** error) {
     std::lock_guard<std::mutex> lock(g_mutex);

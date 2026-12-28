@@ -17,42 +17,66 @@ pub struct FreeMemory {
     pub total: u64,
 }
 
-/// Samples between two looks at the free memory, about 50 MB.
+/// Calls between two looks at the free memory. The parser calls once per frame of an MP4 file,
+/// which makes about 50 MB, and once per item of an MXF file, which has many for a frame.
 const INTERVAL: usize = 500;
 /// Left for everything else, Resolve's pictures above all. Not more: Windows starts to enlarge
 /// its page file when a tenth of RAM and page file is left, 1.6 GB on a computer with 16 GB.
 const RESERVE: u64 = 1 << 30;
-/// Samples that may be read while the RAM is full and other memory goes to the disk instead: about
-/// 4 GB, or 40 seconds for a disk that writes 100 MB per second. Beyond that the computer is busy
-/// with nothing else for minutes.
-const MAX_SWAPPED: usize = 40_000;
+/// What may be read while the RAM is full and other memory goes to the disk instead: 40 seconds
+/// for a disk that writes 100 MB per second. Beyond that the computer is busy with nothing else
+/// for minutes.
+const MAX_SWAPPED: u64 = 4 << 30;
+
+/// What the parser loads of a file of this size before it calls for the first time: twice the
+/// start and twice the end (`read_beginning_and_end` in telemetry-parser).
+fn loaded_at_start(file_size: u64) -> u64 {
+    const GB: u64 = 1 << 30;
+    const MB: u64 = 1 << 20;
+    match file_size {
+        size if size > 100 * GB => 2000 * MB,
+        size if size > 60 * GB => 880 * MB,
+        size if size > 30 * GB => 720 * MB,
+        size if size > 5 * GB => 200 * MB,
+        _ => 0, // little beside the reserve
+    }
+}
 
 /// Watches the free memory while a file is read.
 #[derive(Default)]
 pub(crate) struct Watch {
-    samples: Cell<usize>,
-    swapped: Cell<usize>,
+    calls: Cell<usize>,
+    /// The most that was free since the RAM is full.
+    total_when_full: Cell<u64>,
     /// What was left when it became too little.
     pub left: Cell<Option<FreeMemory>>,
 }
 
 impl Watch {
+    /// Whether there is memory to start with a file of this size.
+    pub fn enough_to_start(&self, file_size: u64, free: impl Fn() -> Option<FreeMemory>) -> bool {
+        self.look(RESERVE + loaded_at_start(file_size), free)
+    }
+
     /// Whether there is memory for more; to be called for every sample.
     pub fn enough(&self, free: impl Fn() -> Option<FreeMemory>) -> bool {
-        self.samples.set(self.samples.get() + 1);
-        if !self.samples.get().is_multiple_of(INTERVAL) {
-            return true;
-        }
+        self.calls.set(self.calls.get() + 1);
+        !self.calls.get().is_multiple_of(INTERVAL) || self.look(RESERVE, free)
+    }
+
+    fn look(&self, needed: u64, free: impl Fn() -> Option<FreeMemory>) -> bool {
         let Some(mut now) = free() else { return true };
-        if now.total < RESERVE {
+        if now.total < needed {
             // The page file may be growing at this moment
             std::thread::sleep(Duration::from_secs(1));
             now = free().unwrap_or(now);
         }
         if now.ram < RESERVE {
-            self.swapped.set(self.swapped.get() + INTERVAL);
+            self.total_when_full
+                .set(self.total_when_full.get().max(now.total));
         }
-        let enough = now.total >= RESERVE && self.swapped.get() <= MAX_SWAPPED;
+        let swapped = self.total_when_full.get().saturating_sub(now.total);
+        let enough = now.total >= needed && swapped <= MAX_SWAPPED;
         if !enough {
             self.left.set(Some(now));
         }
@@ -137,10 +161,43 @@ mod tests {
         assert!((0..200_000).all(|_| watch.enough(|| None)));
     }
 
+    /// How many times the parser calls while the RAM is full and every call takes `bytes` of a
+    /// large page file.
+    fn read_with_full_ram(bytes: u64) -> u64 {
+        let watch = Watch::default();
+        let calls = (0..1_000_000).take_while(|i| {
+            let total = 60 * GB - i * bytes;
+            watch.enough(|| Some(FreeMemory { ram: GB / 2, total }))
+        });
+        calls.count() as u64
+    }
+
     #[test]
     fn a_full_ram_does_not_stop_a_clip_of_half_an_hour_at_once() {
-        let samples = read(GB / 2, 30 * GB);
-        assert!((MAX_SWAPPED..=MAX_SWAPPED + INTERVAL).contains(&samples));
+        for bytes in [100 << 10, 7 << 10] {
+            // a frame of MP4, an item of MXF
+            let swapped = read_with_full_ram(bytes) * bytes;
+            assert!((MAX_SWAPPED..MAX_SWAPPED + (200 << 20)).contains(&swapped));
+        }
+        // What was used while there was RAM does not count
+        let watch = Watch::default();
+        let ram = |i: u64| (12 * GB).saturating_sub(i * (100 << 10));
+        let free = |i| FreeMemory {
+            ram: ram(i),
+            total: ram(i) + 8 * GB,
+        };
+        assert!((0..120_000).all(|i| watch.enough(|| Some(free(i)))));
+    }
+
+    #[test]
+    fn a_very_large_file_needs_more_to_start() {
+        let start = |size, total| {
+            let free = FreeMemory { ram: total, total };
+            Watch::default().enough_to_start(size, || Some(free))
+        };
+        assert!(start(GB, 3 * GB / 2) && start(20 * GB, 3 * GB / 2));
+        assert!(!start(120 * GB, 2 * GB) && start(120 * GB, 3 * GB));
+        assert!(!start(GB, GB / 2));
     }
 
     #[test]

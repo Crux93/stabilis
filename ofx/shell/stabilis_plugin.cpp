@@ -536,8 +536,9 @@ std::string refusal_text(const Instance* inst, bool has_src_frame) {
 // the plugin keeps only the last few and not one for every clip that has ever shown one.
 std::shared_ptr<const stabilis::Banner> banner_for(stabilis::BannerStyle style, const std::string& message, int width,
                                                    int height) {
-    static std::mutex mutex;
-    static std::deque<std::pair<std::string, std::shared_ptr<const stabilis::Banner>>> recent;
+    // Never destroyed: a host may end the process while one of its threads still renders
+    static std::mutex& mutex = *new std::mutex;
+    static auto& recent = *new std::deque<std::pair<std::string, std::shared_ptr<const stabilis::Banner>>>;
     char size[64];
     snprintf(size, sizeof size, "|%d|%d|%d", (int)style, width, height);
     const std::string key = message + size;
