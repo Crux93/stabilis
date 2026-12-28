@@ -1,4 +1,4 @@
-<h1><img src="ofx/shell/icon/io.github.hocide.stabilis.svg" width="56" height="56" align="absmiddle" alt=""> Stabilis</h1>
+<h1><img src="docs/icon.svg" width="56" height="56" align="absmiddle" alt=""> Stabilis</h1>
 
 **Free video stabilization for DaVinci Resolve on the Mac. It uses the gyro data that Sony cameras save in their clips.**
 
