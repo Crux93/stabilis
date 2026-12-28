@@ -100,6 +100,7 @@ jobs:
           print(f"loaded {effect.identifier.decode()} {effect.major}.{effect.minor} on {platform.machine()}")
           PYTHON
       - name: Render one frame with it, outside Resolve
+        timeout-minutes: 20  # it takes 6; a machine froze here once
         run: |
           if ! swift -e 'import Foundation; import Metal; exit(MTLCreateSystemDefaultDevice() == nil ? 1 : 0)'; then
             echo "::notice::This machine has no Metal device: the x86_64 plugin was loaded, but it did not render."

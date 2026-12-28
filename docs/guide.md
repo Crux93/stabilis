@@ -168,6 +168,7 @@ When a clip cannot be stabilized, the picture stays as it was and a red strip at
 | Put Stabilis on the camera clip itself | Remove it from the Adjustment Clip, compound clip or timeline and put it on the clip |
 | This clip is rotated | Vertical clips that carry a rotation mark do not work yet |
 | The source file cannot be found | Connect the drive. Stabilis tries again by itself after a few seconds |
+| There is not enough free memory | Windows and Linux only. Reading a long clip takes several gigabytes for a moment. Close other programs; Stabilis then tries again by itself. If that is not enough, restart Resolve |
 | The motion data of this clip is incomplete | Please [report your camera and recording mode](https://github.com/Hocide/stabilis/issues/new?template=camera-report.yml) |
 
 ### Other problems

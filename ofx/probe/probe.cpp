@@ -27,6 +27,7 @@
 #include "ofxCore.h"
 #include "ofxGPURender.h"
 #include "ofxImageEffect.h"
+#include "ofxTimeLine.h"
 #include "resolve_ext.h"
 
 extern "C" bool probe_metal_copy(void* queue, void* src, void* dst, size_t src_offset, size_t dst_offset,
@@ -38,6 +39,7 @@ OfxHost* g_host = nullptr;
 const OfxPropertySuiteV1* g_prop = nullptr;
 const OfxImageEffectSuiteV1* g_effect = nullptr;
 const OfxParameterSuiteV1* g_param = nullptr;
+const OfxTimeLineSuiteV1* g_timeline = nullptr;  // null if the host has none
 
 struct Variant {
     const char* id;
@@ -586,6 +588,17 @@ bool copy_metal(void* queue, OfxPropertySetHandle src_h, OfxPropertySetHandle ds
                             (x2 - x1) * pixel, y2 - y1);
 }
 
+// What the timeline suite says while a frame is rendered: the bounds could be the part of the clip
+// that is on the timeline
+std::string timeline_json(OfxImageEffectHandle effect) {
+    if (!g_timeline) return "null";
+    Json j;
+    double now = NAN, first = NAN, last = NAN;
+    j.num("time_status", g_timeline->getTime(effect, &now)).num("time", now);
+    j.num("bounds_status", g_timeline->getTimeBounds(effect, &first, &last)).num("first", first).num("last", last);
+    return j.done();
+}
+
 OfxStatus render(const Variant& v, OfxImageEffectHandle effect, OfxPropertySetHandle in_args) {
     double time = 0;
     g_prop->propGetDouble(in_args, kOfxPropTime, 0, &time);
@@ -613,6 +626,7 @@ OfxStatus render(const Variant& v, OfxImageEffectHandle effect, OfxPropertySetHa
         .str("tag", tag_param(effect, time))
         .raw("src_frame", has_src_frame ? std::to_string(src_frame) : "null")
         .raw("src_path", prop_json(props, kResolvePropSrcFilePath, Type::Str))
+        .raw("timeline", timeline_json(effect))
         .raw("in", props_json(in_args, kRenderArgs))
         .raw("src_image", props_json(src_h, kImageProps))
         .raw("dst_image", props_json(dst_h, kImageProps));
@@ -669,6 +683,7 @@ OfxStatus main_entry(const Variant& v, const char* action, const void* handle, O
         g_prop = static_cast<const OfxPropertySuiteV1*>(g_host->fetchSuite(g_host->host, kOfxPropertySuite, 1));
         g_effect = static_cast<const OfxImageEffectSuiteV1*>(g_host->fetchSuite(g_host->host, kOfxImageEffectSuite, 1));
         g_param = static_cast<const OfxParameterSuiteV1*>(g_host->fetchSuite(g_host->host, kOfxParameterSuite, 1));
+        g_timeline = static_cast<const OfxTimeLineSuiteV1*>(g_host->fetchSuite(g_host->host, kOfxTimeLineSuite, 1));
         if (!g_prop || !g_effect || !g_param) return kOfxStatErrMissingHostFeature;
         write_log(event(v.id, action, handle));
         return kOfxStatOK;
