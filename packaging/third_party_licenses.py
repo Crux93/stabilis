@@ -6,9 +6,10 @@ Gyroflow (ported code), the Rust standard library, the OpenFX headers, the font
 given Rust targets, with its license expression, authors and the license files
 it ships.
 
-  python3 third_party_licenses.py REPO VERSION CARGO TARGET... > THIRD_PARTY_LICENSES.txt
+  python3 third_party_licenses.py REPO REF CARGO TARGET... > THIRD_PARTY_LICENSES.txt
 
-Run it in the repository, so that rustup picks the pinned toolchain.
+REF is the tag or the commit with the source of this version. Run it in the
+repository, so that rustup picks the pinned toolchain.
 """
 
 from __future__ import annotations  # the Python of the Xcode command line tools is 3.9
@@ -97,8 +98,8 @@ def rust_library(cargo: str) -> str:
 
 def main() -> int:
     if len(sys.argv) < 5:
-        sys.exit("usage: third_party_licenses.py REPO VERSION CARGO TARGET...")
-    root, version, cargo, targets = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3], sys.argv[4:]
+        sys.exit("usage: third_party_licenses.py REPO REF CARGO TARGET...")
+    root, ref, cargo, targets = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3], sys.argv[4:]
     packages = {}
     for target in targets:
         packages.update(linked_packages(root, cargo, target))
@@ -106,7 +107,7 @@ def main() -> int:
     out.reconfigure(encoding="utf-8")
     out.write("Third-party software in Stabilis\n================================\n\n")
     out.write("Stabilis is licensed under GPL-3.0-or-later (see LICENSE). Source code of this\n"
-              f"version: https://github.com/Hocide/stabilis/tree/v{version}\n\n"
+              f"version: https://github.com/Hocide/stabilis/tree/{ref}\n\n"
               "It contains the following components, each under its own license.\n\n")
     openfx = root / "ofx" / "third_party" / "openfx" / "LICENSE"
     out.write(f"{RULE}\n{GYROFLOW}\n")

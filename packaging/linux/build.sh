@@ -38,6 +38,14 @@ if [[ $commit != unknown && -n "$(git status --porcelain)" ]]; then
     name+="-dirty"
 fi
 name+="-Linux"
+# The texts link to the source at the tag of this version. Until the commit carries that tag, they
+# link to the commit itself and name it
+ref="v$version"
+label="$version"
+if [[ $commit != unknown && -z "$(git tag --points-at HEAD --list "$ref")" ]]; then
+    ref="$(git rev-parse HEAD)"
+    label="$version (commit $commit)"
+fi
 time="$(git log -1 --format=%ct 2>/dev/null || date +%s)"
 
 cargo="$(command -v cargo || echo "$HOME/.cargo/bin/cargo")"
@@ -50,13 +58,13 @@ mkdir -p "$package/scripts" "$root/dist"
 cmake -S ofx -B "$out/cmake" -DCMAKE_BUILD_TYPE=Release "-DSTABILIS_COMMIT=$commit"
 cmake --build "$out/cmake" --parallel
 cmake --install "$out/cmake" --prefix "$package"
-python3 packaging/third_party_licenses.py "$root" "$version" "$cargo" x86_64-unknown-linux-gnu \
+python3 packaging/third_party_licenses.py "$root" "$ref" "$cargo" x86_64-unknown-linux-gnu \
     > "$resources/THIRD_PARTY_LICENSES.txt"
 cp "$("$(dirname "$cargo")/rustc" --print sysroot)/share/doc/rust/COPYRIGHT-library.html" \
     "$resources/RUST_LIBRARY_LICENSES.html"
 cp resolve-scripts/Edit/*.py "$package/scripts/"
 cp "$here/install.sh" "$here/uninstall.sh" "$package/"
-sed "s/@VERSION@/$version/g" "$here/README.txt" > "$package/README.txt"
+sed -e "s/@VERSION@/$label/g" -e "s/@REF@/$ref/g" "$here/README.txt" > "$package/README.txt"
 chmod -R u=rwX,go=rX "$package"
 # Nothing about the builder: no account name, and the time of the commit instead of now
 archive="$out/$name.tar.gz"
@@ -83,7 +91,7 @@ for library in $needed; do
 done
 glibc="$(objdump -T "$plugin" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
 [[ "$(printf '%s\n' "$glibc" GLIBC_2.28 | sort -V | tail -1)" == GLIBC_2.28 ]] || fail "the plugin needs $glibc"
-if grep -rlF "@VERSION@" "$check"; then fail "the files above still hold the @VERSION@ placeholder"; fi
+if grep -rlF -e "@VERSION@" -e "@REF@" "$check"; then fail "the files above still hold a placeholder"; fi
 for folder in "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "$root"; do
     if grep -rlaF "$folder/" "$check"; then fail "the files above hold the path $folder of this computer"; fi
 done
@@ -97,6 +105,6 @@ cat "$root/dist/$name.tar.gz.sha256"
 echo "the plugin needs $glibc and $needed"
 if [[ $commit == *-dirty ]]; then
     echo "test build: contains uncommitted changes, do not publish it"
-elif [[ $commit != unknown && "$(git tag --points-at HEAD)" != *"v$version"* ]]; then
-    echo "note: the archive links to the source at tag v$version; put that tag on commit $commit when you publish it"
+elif [[ $label != "$version" ]]; then
+    echo "note: commit $commit does not have the tag v$version, so the archive names and links to the commit"
 fi

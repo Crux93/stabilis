@@ -417,25 +417,47 @@ void log_render(Instance* inst, double time, bool has_src_frame, int src_frame, 
 }
 
 struct ImageInfo {
-    void* data = nullptr;
+    void* data = nullptr;  // the lower left pixel
     OfxRectI bounds{};
-    int row_bytes = 0;
-    bool ok = false;
+    int row_bytes = 0;  // from a row to the one above it: negative if the top row comes first in memory
+    char* depth = nullptr;
+    char* components = nullptr;
+    bool ok = false;  // the processor path can use it
 };
+
+bool rows_hold_the_width(const ImageInfo& image) {
+    return std::abs((long long)image.row_bytes) >= 16LL * (image.bounds.x2 - image.bounds.x1);
+}
 
 ImageInfo image_info(OfxPropertySetHandle h) {
     ImageInfo info;
-    char* depth = nullptr;
-    char* components = nullptr;
     if (!h) return info;
     g_prop->propGetPointer(h, kOfxImagePropData, 0, &info.data);
     g_prop->propGetIntN(h, kOfxImagePropBounds, 4, &info.bounds.x1);
     g_prop->propGetInt(h, kOfxImagePropRowBytes, 0, &info.row_bytes);
-    g_prop->propGetString(h, kOfxImageEffectPropPixelDepth, 0, &depth);
-    g_prop->propGetString(h, kOfxImageEffectPropComponents, 0, &components);
-    info.ok = info.data && info.row_bytes > 0 && depth && !strcmp(depth, kOfxBitDepthFloat) && components &&
-              !strcmp(components, kOfxImageComponentRGBA);
+    g_prop->propGetString(h, kOfxImageEffectPropPixelDepth, 0, &info.depth);
+    g_prop->propGetString(h, kOfxImageEffectPropComponents, 0, &info.components);
+    info.ok = info.data && rows_hold_the_width(info) && info.row_bytes % 16 == 0 && info.depth &&
+              !strcmp(info.depth, kOfxBitDepthFloat) && info.components &&
+              !strcmp(info.components, kOfxImageComponentRGBA);
     return info;
+}
+
+std::string image_text(const ImageInfo& image) {
+    const OfxRectI& b = image.bounds;
+    char buf[256];
+    snprintf(buf, sizeof buf, "%s, %s, bounds %d,%d..%d,%d, %d bytes per row%s%s",
+             image.depth ? image.depth : "no depth", image.components ? image.components : "no components", b.x1, b.y1,
+             b.x2, b.y2, image.row_bytes, image.data ? "" : ", no data", image.ok ? "" : " (REFUSED)");
+    return buf;
+}
+
+// Hosts do not tell the user why a render failed: once per session, the log says what was handed over.
+void log_refused_images(const ImageInfo& src, const ImageInfo& dst) {
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true))
+        log_line("cannot use the images from the host: source %s; output %s", image_text(src).c_str(),
+                 image_text(dst).c_str());
 }
 
 // The file's name without its folders: the log is meant to be sent to others.
@@ -513,11 +535,11 @@ std::string refusal_text(const Instance* inst, bool has_src_frame) {
 // The strip for this text on an output image of this size. A strip takes 11 to 19 MB on UHD, so
 // the plugin keeps only the last few and not one for every clip that has ever shown one.
 std::shared_ptr<const stabilis::Banner> banner_for(stabilis::BannerStyle style, const std::string& message, int width,
-                                                   int height, size_t row_bytes) {
+                                                   int height) {
     static std::mutex mutex;
     static std::deque<std::pair<std::string, std::shared_ptr<const stabilis::Banner>>> recent;
     char size[64];
-    snprintf(size, sizeof size, "|%d|%d|%d|%zu", (int)style, width, height, row_bytes);
+    snprintf(size, sizeof size, "|%d|%d|%d", (int)style, width, height);
     const std::string key = message + size;
     std::lock_guard<std::mutex> lock(mutex);
     for (const auto& [k, banner] : recent)
@@ -526,7 +548,7 @@ std::shared_ptr<const stabilis::Banner> banner_for(stabilis::BannerStyle style, 
     const std::string title =
         warning ? "Stabilis: this clip is not stabilized" : std::string("Stabilis ") + stabilis_version();
     auto banner = std::make_shared<const stabilis::Banner>(
-        stabilis::make_banner(style, width, height, row_bytes, title, message));
+        stabilis::make_banner(style, width, height, title, message));
     recent.emplace_front(key, banner);
     if (recent.size() > 4) recent.pop_back();
     return banner;
@@ -543,8 +565,8 @@ Overlap overlap_of(const ImageInfo& src, const ImageInfo& dst) {
             std::min(src.bounds.x2, dst.bounds.x2), std::min(src.bounds.y2, dst.bounds.y2)};
 }
 
-size_t offset_in(const ImageInfo& image, int x, int y) {
-    return (size_t)(y - image.bounds.y1) * image.row_bytes + (size_t)(x - image.bounds.x1) * 16;
+ptrdiff_t offset_in(const ImageInfo& image, int x, int y) {
+    return (ptrdiff_t)(y - image.bounds.y1) * image.row_bytes + (ptrdiff_t)(x - image.bounds.x1) * 16;
 }
 
 // Pass-through: copies the part of the source that overlaps the output and
@@ -608,7 +630,10 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle in_args) {
     } release{src_h, dst_h};
 
     const ImageInfo src = image_info(src_h), dst = image_info(dst_h);
-    if (!src.data || !dst.data) return kOfxStatFailed;
+    if (!src.data || !dst.data) {
+        if (src_h && dst_h) log_refused_images(src, dst);
+        return kOfxStatFailed;
+    }
     const int width = dst.bounds.x2 - dst.bounds.x1, height = dst.bounds.y2 - dst.bounds.y1;
     const bool same_geometry = src.bounds.x1 == dst.bounds.x1 && src.bounds.y1 == dst.bounds.y1 &&
                                src.bounds.x2 == dst.bounds.x2 && src.bounds.y2 == dst.bounds.y2;
@@ -700,33 +725,38 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle in_args) {
     }
 
     std::shared_ptr<const stabilis::Banner> banner;
-    if (inst && dst.row_bytes >= width * 16 && (!refused.empty() || (clip && show_info))) {
+    if (inst && rows_hold_the_width(dst) && (!refused.empty() || (clip && show_info))) {
         const auto style = refused.empty() ? stabilis::BannerStyle::info : stabilis::BannerStyle::warning;
-        banner = banner_for(style, refused.empty() ? stabilis_describe(clip) : refused, width, height,
-                            (size_t)dst.row_bytes);
+        banner = banner_for(style, refused.empty() ? stabilis_describe(clip) : refused, width, height);
         if (banner->height < 1) banner.reset();
     }
-    // The top rows of the picture: rows go up
-    const size_t banner_offset = banner ? (size_t)(height - banner->height) * dst.row_bytes : 0;
-    const size_t banner_bytes = banner ? (size_t)banner->height * banner->row_bytes : 0;
+    // The top rows of the picture: rows go up. The unused end of a row belongs to the host
+    const ptrdiff_t banner_offset = banner ? offset_in(dst, dst.bounds.x1, dst.bounds.y2 - banner->height) : 0;
+    const size_t banner_row = (size_t)width * 16;
 
 #if defined(__APPLE__)
     if (metal) {
         if (!warped && !copy_metal(queue, src, dst)) return kOfxStatFailed;
-        if (banner && !stabilis_metal_overlay(queue, dst.data, banner_offset, banner->pixels.data(), banner_bytes))
+        if (banner && !stabilis_metal_overlay(queue, dst.data, banner_offset, dst.row_bytes, banner->pixels.data(),
+                                              banner_row, banner->height))
             log_line("Metal banner failed");
         return kOfxStatOK;
     }
 #endif
 
-    if (!src.ok || !dst.ok) return kOfxStatErrUnsupported;
+    if (!src.ok || !dst.ok) {
+        log_refused_images(src, dst);
+        return kOfxStatErrUnsupported;
+    }
     if (map.empty()) {
         copy_cpu(src, dst);
     } else {
         // The host does not split frames for us (HostFrameThreading 0): the rows go to all cores
         stabilis::warp_cpu(static_cast<const float*>(src.data), static_cast<float*>(dst.data), wp, map.data());
     }
-    if (banner) memcpy(static_cast<char*>(dst.data) + banner_offset, banner->pixels.data(), banner_bytes);
+    for (int j = 0; banner && j < banner->height; ++j)
+        memcpy(static_cast<char*>(dst.data) + banner_offset + (ptrdiff_t)j * dst.row_bytes,
+               &banner->pixels[(size_t)j * width * 4], banner_row);
     return kOfxStatOK;
 }
 

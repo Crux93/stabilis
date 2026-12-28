@@ -12,8 +12,8 @@
 struct WarpParams {
     int width;       // image size in pixels (at render scale)
     int height;
-    int src_row;     // row stride of the source, in RGBA pixels
-    int dst_row;
+    int src_row;     // row stride of the source, in RGBA pixels; on the CPU path negative if
+    int dst_row;     // the top row comes first in memory
     int cols;        // warp map grid
     int rows;
     float step;      // grid step, full-resolution pixels
@@ -33,8 +33,10 @@ extern "C" bool stabilis_metal_warp(void* queue, void* src, void* dst, const flo
 extern "C" bool stabilis_metal_copy(void* queue, void* src, void* dst, size_t dst_size, size_t src_offset,
                                     size_t dst_offset, size_t src_row_bytes, size_t dst_row_bytes, size_t row,
                                     size_t rows);
-// Copies `size` bytes into the image buffer `dst` at `offset` (the strip with text), after the work already queued.
-extern "C" bool stabilis_metal_overlay(void* queue, void* dst, size_t offset, const void* bytes, size_t size);
+// Copies `rows` rows of `row` bytes (the strip with text) into the image buffer `dst` from `offset` on, after the work
+// already queued.
+extern "C" bool stabilis_metal_overlay(void* queue, void* dst, size_t offset, size_t dst_row_bytes, const void* bytes,
+                                       size_t row, size_t rows);
 #endif
 
 namespace stabilis {
@@ -101,7 +103,7 @@ inline void sample_rgba(const float* src, const WarpParams& p, float sx, float s
         for (int i = 0; i < 6; ++i) {
             int c = (int)fx + i - 2;
             c = c < 0 ? 0 : (c >= p.width ? p.width - 1 : c);
-            const float* px = src + 4 * ((size_t)r * p.src_row + c);
+            const float* px = src + 4 * ((ptrdiff_t)r * p.src_row + c);
             const float w = wx[i] * wy[j];
             for (int ch = 0; ch < 4; ++ch) acc[ch] += px[ch] * w;
         }

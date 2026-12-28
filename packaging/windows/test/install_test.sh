@@ -74,7 +74,7 @@ echo "== Windows' list of apps"
 reg query "$key"
 
 echo "== the installed plugin"
-"$harness" "$bundle/Contents/Win64/Stabilis.ofx" "$clip" 50
+HARNESS_MUST_STABILIZE=1 "$harness" "$bundle/Contents/Win64/Stabilis.ofx" "$clip" 50
 
 echo "== removal while Resolve is running"
 start_resolve

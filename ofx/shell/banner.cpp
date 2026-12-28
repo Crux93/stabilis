@@ -39,10 +39,10 @@ void append(CFMutableAttributedStringRef text, const std::string& s, CTFontRef f
 
 }  // namespace
 
-Banner make_banner(BannerStyle style, int width, int picture_height, size_t row_bytes, const std::string& title,
+Banner make_banner(BannerStyle style, int width, int picture_height, const std::string& title,
                    const std::string& message) {
     Banner banner;
-    if (width < 1 || picture_height < 1 || row_bytes < (size_t)width * 16) return banner;
+    if (width < 1 || picture_height < 1) return banner;
     const double size = std::max(6.0, picture_height * 0.026);  // 56 px on UHD
     const double margin = size, pad = size * 0.6;
 
@@ -82,11 +82,10 @@ Banner make_banner(BannerStyle style, int width, int picture_height, size_t row_
     CGContextFlush(ctx);
 
     banner.height = height;
-    banner.row_bytes = row_bytes;
-    banner.pixels.assign(row_bytes / 4 * height, 0.0f);
+    banner.pixels.resize((size_t)width * height * 4);
     for (int j = 0; j < height; ++j) {  // j counts from the bottom, as in OFX images
         const unsigned char* from = &rgba[(size_t)(height - 1 - j) * width * 4];
-        float* to = &banner.pixels[row_bytes / 4 * j];
+        float* to = &banner.pixels[(size_t)width * j * 4];
         for (int x = 0; x < width; ++x) {
             for (int c = 0; c < 3; ++c) to[4 * x + c] = from[4 * x + c] / 255.0f;
             to[4 * x + 3] = 1.0f;

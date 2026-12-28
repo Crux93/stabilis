@@ -1,15 +1,22 @@
 # Stabilis guide
 
-Contents: [install](#install) · [first clip](#first-clip) · [rules](#rules-for-a-correct-picture) · [settings](#settings) · [crop only for the used parts](#crop-only-for-the-parts-you-use) · [Fusion way](#vertical-timelines-and-punch-ins-the-fusion-way) · [filming](#filming-for-stabilis) · [when something does not work](#when-something-does-not-work) · [update](#update) · [uninstall](#uninstall)
+Contents: [install](#install) · [first clip](#first-clip) · [rules](#rules-for-a-correct-picture) · [settings](#settings) · [crop only for the used parts](#crop-only-for-the-parts-you-use) · [Fusion way](#vertical-timelines-and-punch-ins-the-fusion-way) · [filming](#filming-for-stabilis) · [slow playback](#slow-playback-on-windows-and-linux) · [when something does not work](#when-something-does-not-work) · [update](#update) · [uninstall](#uninstall)
 
 ## Install
 
-You need a Mac with Apple silicon, macOS 15 or newer, and DaVinci Resolve 21.1 or newer from the [Blackmagic Design website](https://www.blackmagicdesign.com/products/davinciresolve). A later version of Resolve may ask for a newer macOS.
+You need DaVinci Resolve 21.1 or newer from the [Blackmagic Design website](https://www.blackmagicdesign.com/products/davinciresolve). Save your work and quit Resolve before you install. It looks for new plugins only when it starts.
 
-1. [Download Stabilis.pkg](https://github.com/Hocide/stabilis/releases/latest/download/Stabilis.pkg). Older versions are on the [releases page](https://github.com/Hocide/stabilis/releases).
-2. Save your work and quit Resolve.
-3. Open the downloaded file and follow the installer. It asks for the password of your Mac, because Resolve's plugins are in a folder for all users.
-4. Start Resolve. It looks for new plugins only when it starts.
+The versions for **Windows and Linux are test versions**: they were built and tested without Resolve, and nobody has tried them in Resolve yet. Use a copy of your project. [What to try, and what to tell us](testing-windows-linux.md).
+
+Older versions are on the [releases page](https://github.com/Hocide/stabilis/releases).
+
+### macOS
+
+You need a Mac with Apple silicon and macOS 15 or newer. A later version of Resolve may ask for a newer macOS.
+
+1. [Download Stabilis.pkg](https://github.com/Hocide/stabilis/releases/latest/download/Stabilis.pkg).
+2. Open the downloaded file and follow the installer. It asks for the password of your Mac, because Resolve's plugins are in a folder for all users.
+3. Start Resolve.
 
 ### If macOS blocks the installer
 
@@ -21,13 +28,50 @@ The installer has no paid Apple signature, so macOS stops it the first time.
 
 The button is there for about an hour after the warning. If you do not see it, open the installer once more. On a Mac that a company manages, the button may be missing.
 
+### Windows
+
+You need 64-bit Windows 10 or 11.
+
+1. [Download Stabilis-Windows.exe](https://github.com/Hocide/stabilis/releases/latest/download/Stabilis-Windows.exe).
+2. Open the downloaded file and allow it to make changes to your device. Resolve's plugins are in a folder for all users, so you need the rights of an administrator.
+3. Follow the installer, then start Resolve.
+
+### If Windows blocks Stabilis
+
+The installer has no paid signature, so Windows does not know it.
+
+- **The browser keeps the file back.** Choose to keep it in the list of downloads.
+- **"Windows protected your PC".** Click **More info**, then **Run anyway**. On a computer that a company manages, this may be switched off.
+- **Smart App Control blocks it.** This is a protection of Windows 11 that is on only on some computers: see **Windows Security > App & browser control**. It can block the installer, and also the effect after the installation. Windows allows no exception for a single program. We do not advise you to switch this protection off. Stabilis may then not work on that computer.
+
+### Linux
+
+You need DaVinci Resolve **Studio**: the free edition for Linux does not open the H.264 and H.265 files of these cameras. The computer needs a 64-bit Intel or AMD processor and glibc 2.28 or newer. Rocky Linux 8, Ubuntu 20.04 and newer versions of both have it.
+
+1. [Download Stabilis-Linux.tar.gz](https://github.com/Hocide/stabilis/releases/latest/download/Stabilis-Linux.tar.gz).
+2. Open a terminal in the folder with the downloaded file and run these commands. `install.sh` asks for your password if the effect has to go into a system folder.
+
+   ```bash
+   tar -xzf Stabilis-Linux.tar.gz
+   cd Stabilis-*-Linux
+   ./install.sh
+   ```
+
+3. Start Resolve.
+
+`./install.sh --help` shows which files go where.
+
 ### Check the download
 
-The release page shows a SHA-256 checksum. Open Terminal, type `shasum -a 256` and a space, drag the downloaded file into the window and press Return. The long number has to be the same as on the release page.
+The release page shows a SHA-256 checksum for every file. The long number you get has to be the same. Capital or small letters make no difference.
+
+- **macOS:** open Terminal, type `shasum -a 256` and a space, drag the downloaded file into the window and press Return.
+- **Windows:** open PowerShell in the folder with the file and run `Get-FileHash Stabilis-Windows.exe`.
+- **Linux:** run `sha256sum Stabilis-Linux.tar.gz`.
 
 ## First clip
 
-1. **Resolve Studio only:** choose **Workspace > Workflow Integrations > Stabilis**. Do this once after every start of Resolve. A small window shows what Stabilis is watching. You can close it; it keeps working until you quit Resolve. [What it is for](#crop-only-for-the-parts-you-use).
+1. **Resolve Studio only:** choose **Workspace > Workflow Integrations > Stabilis**. Do this once after every start of Resolve. A small window shows what Stabilis is watching. You can close it; it keeps working until you quit Resolve. [What it is for, and what to do on Linux](#crop-only-for-the-parts-you-use).
 2. On the **Edit** page open **Effects > Open FX > Filters** and find **Stabilis**. Drag it onto a clip.
 3. Play the clip. The settings are in the Inspector, under **Effects**.
 
@@ -65,7 +109,7 @@ To use it on many clips, copy one clip and choose **Paste Attributes** with the 
 
 ## Crop only for the parts you use
 
-The crop has to be large enough for the strongest moment. That is often the bump when you press the record button, which is not even in your edit. Resolve does not tell an effect which part of a file is on the timeline. So Stabilis has a helper for **Resolve Studio**:
+The crop has to be large enough for the strongest moment. That is often the bump when you press the record button, which is not even in your edit. Resolve does not tell an effect which part of a file is on the timeline. So Stabilis has a helper for **Resolve Studio** on macOS and Windows:
 
 - Choose **Workspace > Workflow Integrations > Stabilis** once after every start of Resolve.
 - Every few seconds it notes which parts of each file are on the current timeline. The effect then chooses one crop for the parts that are used, with half a second to spare on each side.
@@ -74,11 +118,11 @@ The crop has to be large enough for the strongest moment. That is often the bump
 - After you change the edit, the crop is chosen anew. This waits until the picture has not been drawn for about two seconds, so it does not change in the middle of a normal render. If single frames take longer than two seconds to render, wait a few seconds after your last edit before you start.
 - Clips inside compound clips, multicam clips and nested timelines are not seen. For them the crop is chosen for the whole file.
 
-If you prefer to do it by hand, open the **Edit** page and run **Workspace > Scripts > Stabilis - Update Ranges** after editing. It does the same once.
+**On Linux**, or if you prefer to do it by hand, open the **Edit** page and run **Workspace > Scripts > Stabilis - Update Ranges** after editing. It does the same once. Resolve for Linux cannot open the Stabilis window.
 
 **In the free edition** neither is available, because Resolve allows them only in Studio. The crop is then chosen for the whole file. You can enter the frames yourself in **Advanced > First frame used** and **Last frame used**. The numbers count the frames of the source file from 0.
 
-The helper keeps its notes in `~/Library/Application Support/Stabilis/ranges.json`: paths of the files, names of the timelines and projects, and frame numbers. The file stays on your Mac.
+The helper keeps its notes in the file `ranges.json` ([where it is](#where-the-files-are)): paths of the files, names of the timelines and projects, and frame numbers. The file stays on your computer.
 
 ## Vertical timelines and punch-ins: the Fusion way
 
@@ -102,6 +146,13 @@ The script adds a small Fusion composition to each clip: MediaIn, Stabilis, Medi
 - **Leave room around your subject.** Handheld clips usually need some crop.
 - **Dynamic Active** already removes a lot of shake in the camera, but not all of what it did is in the data. Stabilis therefore leaves the fastest shake in this mode as it is. With *Active* it can correct more.
 
+## Slow playback on Windows and Linux
+
+On a Mac Stabilis runs on the GPU. The test versions for Windows and Linux run on the processor (CPU). 4K will probably play slower than real time there. Your rendered files are not affected. Two things help while you edit:
+
+- **The render cache.** Choose **Playback > Render Cache > Smart**. On the Edit page, also right-click the clip and choose Stabilis under **Render Cache OFX Filter**, because Resolve caches effects by itself only on the Color page. After a change to the clip Resolve has to fill the cache again.
+- **A smaller timeline.** Set the timeline to 1920×1080. Set it back to the full size before you render: on the Edit and Color pages Stabilis gets the picture in the size of the timeline, so a small timeline gives a less sharp 4K file.
+
 ## When something does not work
 
 ### The red strip
@@ -121,24 +172,46 @@ When a clip cannot be stabilized, the picture stays as it was and a red strip at
 
 ### Other problems
 
-- **Nothing changes and there is no red strip.** Switch on **Show clip info on the picture**. If the strip says that Resolve does not say which file this is, the effect is on a compound clip or something else that is not a camera clip: put it on the clip itself.
-- **Stabilis is not in the Effects list.** Restart Resolve. If it is still missing, look in **DaVinci Resolve > Preferences > System > Video Plugins** and see whether Stabilis is switched off or marked as failed. The Mac App Store edition of Resolve may not load all plugins; use the one from the Blackmagic Design website.
-- **Stabilis is not under Workflow Integrations or Scripts.** These menus need Resolve Studio. The scripts are listed only while the Edit page is open.
+- **Nothing changes and there is no red strip.** Switch on **Show clip info on the picture**. If the strip says that Resolve does not say which file this is, the effect is on a compound clip or something else that is not a camera clip: put it on the clip itself. On Linux nobody knows yet whether Resolve says it at all. If you see this text there on a camera clip, please [send a test report](https://github.com/Hocide/stabilis/issues/new?template=test-report.yml).
+- **Stabilis is not in the Effects list.** Restart Resolve. If it is still missing, look in **DaVinci Resolve > Preferences > System > Video Plugins**. If Stabilis is switched off or marked as failed there, switch it on, save and restart Resolve. On Windows and Linux there is [one more step](#resolve-remembers-a-plugin-that-failed). The Mac App Store edition of Resolve may not load all plugins; use the one from the Blackmagic Design website.
+- **Stabilis is not under Workflow Integrations or Scripts.** These menus need Resolve Studio. The scripts are listed only while the Edit page is open. On Linux there are only the scripts.
 - **The picture moves in a strange way, or wobbles at the edges.** Check [the rules](#rules-for-a-correct-picture), above all the Inspector. Check that the lens did not stabilize by itself. If your camera is not in the [list of tested cameras](../README.md#cameras), please send a [camera report](https://github.com/Hocide/stabilis/issues/new?template=camera-report.yml).
-- **The crop is larger than you expected.** Switch on **Show clip info on the picture**. It says what the zoom was chosen for. Another timeline may use a shakier part of the same file. To forget all timelines, quit Resolve and delete `~/Library/Application Support/Stabilis/ranges.json`.
+- **The crop is larger than you expected.** Switch on **Show clip info on the picture**. It says what the zoom was chosen for. Another timeline may use a shakier part of the same file. To forget all timelines, quit Resolve and delete `ranges.json` ([where it is](#where-the-files-are)).
 - **The crop did not change after an edit.** Stop playback for a moment. Check that the Stabilis window under Workflow Integrations shows the name of your timeline. If old frames stay, use **Playback > Delete Render Cache > All**.
+
+### Resolve remembers a plugin that failed
+
+If Resolve could not load Stabilis once, it does not try again, even after you install a newer version. Preferences > System > Video Plugins is the first place to look. If that does not help on Windows or Linux:
+
+1. Quit Resolve.
+2. Rename the file in which Resolve keeps its list of plugins, for example to `OFXPluginCacheV2.old`:
+   - Windows: `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\OFXPluginCacheV2.xml`
+   - Linux: `~/.local/share/DaVinciResolve/configs/OFXPluginCacheV2.xml`
+3. Start Resolve. It writes a new list and tries all plugins again, also those that failed before. This start can take longer.
+
+### Where the files are
+
+| | Timeline notes | Log |
+|---|---|---|
+| macOS | `~/Library/Application Support/Stabilis/ranges.json` | `~/Library/Logs/Stabilis/stabilis.log` |
+| Windows | `%LOCALAPPDATA%\Stabilis\ranges.json` | `%LOCALAPPDATA%\Stabilis\Logs\stabilis.log` |
+| Linux | `~/.local/share/Stabilis/ranges.json` | `~/.local/share/Stabilis/Logs/stabilis.log` |
+
+To open such a folder, enter its path without the name of the file: on a Mac in the Finder under **Go > Go to Folder**, on Windows in the address bar of the File Explorer. The Linux folder is hidden in most file managers, because its name starts with a dot; many show it with Ctrl+H.
 
 ### Report a problem
 
-[Open an issue](https://github.com/Hocide/stabilis/issues/new/choose) and attach the log. In Finder choose **Go > Go to Folder**, enter `~/Library/Logs/Stabilis` and take `stabilis.log`. It holds the names of your video files, but not their folders. Look through it before you post it.
+[Open an issue](https://github.com/Hocide/stabilis/issues/new/choose) and attach the log, `stabilis.log` ([where it is](#where-the-files-are)). It holds the names of your video files and can hold the names of folders. Look through it before you post it. If there is no log, Resolve has not loaded Stabilis: say so in the report.
 
 ## Update
 
-Download the new installer and run it. It replaces the old version. Your projects keep the effect and its settings. Clips can look a little different after an update, because the method gets better. If a project has to stay exactly the same, finish it before you update.
+Download the new version and [install it](#install) the same way. It replaces the old one. Your projects keep the effect and its settings. Clips can look a little different after an update, because the method gets better. If a project has to stay exactly the same, finish it before you update.
 
 ## Uninstall
 
-Quit Resolve, open Terminal and run these commands. They ask for the password of your Mac.
+Quit Resolve first. After the removal, clips in your projects that had the effect are shown without it.
+
+**macOS.** Open Terminal and run these commands. They ask for the password of your Mac.
 
 ```bash
 sudo rm -rf "/Library/OFX/Plugins/Stabilis.ofx.bundle"
@@ -155,4 +228,6 @@ rm -rf ~/Library/"Application Support"/Stabilis
 rm -rf ~/Library/Logs/Stabilis
 ```
 
-Clips in your projects that had the effect are then shown without it.
+**Windows.** Open **Settings > Apps**, find Stabilis in the list of apps and choose **Uninstall**. The notes and the log of your user account stay in the folder `%LOCALAPPDATA%\Stabilis`; you can delete it.
+
+**Linux.** Run `./uninstall.sh` in the unpacked folder. If you no longer have the folder, download and unpack Stabilis again. The notes and the log of your user account stay in the folder `~/.local/share/Stabilis`; you can delete it.

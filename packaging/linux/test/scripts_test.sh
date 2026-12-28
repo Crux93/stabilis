@@ -18,20 +18,39 @@ cp "$linux/install.sh" "$linux/uninstall.sh" "$package/"
 cp "$linux/../../resolve-scripts/Edit/"*.py "$package/scripts/"
 echo plugin > "$package/Stabilis.ofx.bundle/Contents/Linux-x86-64/Stabilis.ofx"
 
-# Stand-ins: sudo notes what it was asked for and lifts the write protection of the folder for
-# the plugins meanwhile, pgrep finds Resolve when the file "running" exists
+# Stand-ins: sudo notes what it was asked for, lifts the write protection of the folder $LOCKED
+# meanwhile and has a strict umask. pgrep looks in the file "processes", which has a line
+# NAME|COMMAND LINE for each. cp stops half way through the bundle when the file "full" exists
 mkdir "$work/bin"
 cat > "$work/bin/sudo" <<'SUDO'
 #!/bin/bash
 echo "$*" >> "$WORK/sudo.log"
-chmod u+w "$DESTDIR/usr/OFX/Plugins"
-"$@"
-chmod a-w "$DESTDIR/usr/OFX/Plugins"
+chmod u+w "$LOCKED"
+umask 077
+code=0
+"$@" || code=$?
+chmod a-w "$LOCKED"
+exit "$code"
 SUDO
 cat > "$work/bin/pgrep" <<'PGREP'
 #!/bin/bash
-[[ "$*" == "-x resolve" && -e $WORK/running ]]
+set -o pipefail
+case "$1" in
+    -x) cut -d '|' -f 1 "$WORK/processes" | grep -nxE -e "$2" ;;
+    -f) cut -d '|' -f 2 "$WORK/processes" | grep -nE -e "$2" ;;
+    *) exit 2 ;;
+esac | cut -d : -f 1
 PGREP
+cat > "$work/bin/cp" <<'CP'
+#!/bin/bash
+if [[ -e $WORK/full && $1 == -R ]]; then
+    mkdir -p "$3/Contents/Linux-x86-64"
+    printf plu > "$3/Contents/Linux-x86-64/Stabilis.ofx"
+    echo "cp: No space left on device" >&2
+    exit 1
+fi
+exec /bin/cp "$@"
+CP
 chmod +x "$work/bin/"*
 export WORK="$work" PATH="$work/bin:$PATH" HOME="/home/a user"
 unset SUDO_USER
@@ -39,9 +58,10 @@ unset SUDO_USER
 begin() {  # begin NAME: a new fake root that holds something of another plugin and of the user
     test="$1"
     chmod -R u+w "$work"
-    rm -rf "$work/root" "$work/sudo.log" "$work/running"
+    rm -rf "$work/root" "$work/sudo.log" "$work/processes" "$work/full"
     export DESTDIR="$work/root"
     plugins="$DESTDIR/usr/OFX/Plugins"
+    export LOCKED="$plugins"
     shared="$DESTDIR/opt/resolve/Fusion/Scripts/Edit"
     own="$DESTDIR$HOME/.local/share/DaVinciResolve/Fusion/Scripts/Edit"
     mkdir -p "$plugins/Other.ofx.bundle" "$own"
@@ -50,6 +70,7 @@ begin() {  # begin NAME: a new fake root that holds something of another plugin 
 }
 installed() {  # installed FOLDER: the bundle, and the scripts in FOLDER and nowhere else
     [[ "$(cat "$plugins/Stabilis.ofx.bundle/Contents/Linux-x86-64/Stabilis.ofx")" == plugin ]] || fail "no plugin"
+    [[ -z "$(find "$plugins" -name '@*')" ]] || fail "the copy is still there"
     [[ -z "$(find "$plugins/Stabilis.ofx.bundle" "$1" ! -perm -044)" ]] || fail "other users cannot read all files"
     for file in "$package/scripts/"*.py; do
         cmp -s "$file" "$1/$(basename "$file")" || fail "$(basename "$file") is not in $1"
@@ -114,7 +135,41 @@ if ((EUID != 0)); then  # root may write everywhere
     installed "$own"
     grep -qF "cp -R" "$work/sudo.log" || fail "did not use sudo"
     ! grep -qF "$HOME" "$work/sudo.log" || fail "used sudo in the home folder"
+
+    begin "sudo makes the folders for the plugins"
+    rm -rf "$DESTDIR/usr"
+    mkdir "$DESTDIR/usr"
+    LOCKED="$DESTDIR/usr"
+    chmod a-w "$LOCKED"
+    "$package/install.sh" > /dev/null
+    installed "$own"
+    [[ -z "$(find "$DESTDIR/usr/OFX" -type d ! -perm -055)" ]] || fail "other users cannot open $(ls -ld "$DESTDIR/usr/OFX" "$plugins")"
 fi
+
+begin "the copy stops half way"
+touch "$work/full"
+if "$package/install.sh" > /dev/null 2>&1; then fail "a first installation went on"; fi
+[[ -z "$(find "$plugins" -name '*tabilis*')" ]] || fail "a first installation left something"
+rm "$work/full"
+"$package/install.sh" > /dev/null
+plugin="$plugins/Stabilis.ofx.bundle/Contents/Linux-x86-64/Stabilis.ofx"
+echo "earlier version" > "$plugin"
+touch "$work/full"
+if "$package/install.sh" > "$work/out" 2>&1; then fail "an update went on"; fi
+grep -q "No space left" "$work/out" || fail "said $(cat "$work/out")"
+[[ "$(cat "$plugin")" == "earlier version" ]] || fail "the earlier version is gone"
+echo plugin > "$plugin"
+installed "$own"
+rm "$work/full"
+
+begin "an earlier installation was cut off"
+for script in install.sh uninstall.sh; do
+    mkdir -p "$plugins/@Stabilis.new/Contents"
+    "$package/$script" > /dev/null
+    [[ ! -e $plugins/@Stabilis.new ]] || fail "$script leaves its copy"
+done
+[[ ! -e $plugins/Stabilis.ofx.bundle ]] || fail "the bundle is left"
+others_untouched
 
 begin "the user's notes stay"
 notes="$DESTDIR$HOME/.local/share/Stabilis"
@@ -127,12 +182,31 @@ grep -qF "$HOME/.local/share/Stabilis" "$work/out" || fail "does not say where t
 
 begin "Resolve is running"
 "$package/install.sh" > /dev/null
-touch "$work/running"
-for script in install.sh uninstall.sh; do
-    if "$package/$script" > "$work/out" 2>&1; then fail "$script went on"; fi
-    grep -q "quit Resolve" "$work/out" || fail "$script said $(cat "$work/out")"
+for process in "resolve|/a folder/resolve" "GUI Thread|/opt/resolve/bin/resolve" "GUI Thread|./resolve" \
+    "GUI Thread|/opt/resolve/bin/resolve /home/a user/Project.drp"; do
+    printf '%s\n' "bash|bash" "$process" > "$work/processes"
+    for script in install.sh uninstall.sh; do
+        if "$package/$script" > "$work/out" 2>&1; then fail "$script went on: $process"; fi
+        grep -q "running (process 2).*quit Resolve" "$work/out" || fail "$script said $(cat "$work/out")"
+    done
 done
 installed "$own"
+
+begin "only other programs are running"
+cat > "$work/processes" <<'PROCESSES'
+systemd-resolve|/usr/lib/systemd/systemd-resolved
+avahi-resolve|avahi-resolve -n resolve
+GUI Thread|/opt/BlackmagicDesign/Fusion21/Fusion
+BlackmagicRAWPl|/opt/resolve/BlackmagicRAWPlayer/BlackmagicRAWPlayer
+vim|vim /opt/resolve/bin/resolve
+ls|ls /opt/resolve
+bash|bash -c cd resolve && ./install.sh
+install.sh|/bin/bash /home/user/resolve/install.sh
+sudo|sudo /home/user/resolve/install.sh
+PROCESSES
+"$package/install.sh" > /dev/null
+installed "$own"
+"$package/uninstall.sh" | grep -q "was removed" || fail "did not remove it"
 
 begin "options"
 for script in install.sh uninstall.sh; do

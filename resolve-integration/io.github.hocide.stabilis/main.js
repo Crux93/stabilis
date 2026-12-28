@@ -23,6 +23,7 @@ const PLUGIN_ID = 'io.github.hocide.stabilis';
 const { folder: FOLDER, folderName: FOLDER_NAME, module: MODULE } = places();
 const RANGES_FILE = path.join(FOLDER, 'ranges.json');
 const POLL_MS = 3000;
+const SEARCH_MS = 60000;
 
 // Resolve lists the script on the Edit page only
 const SCRIPT_HINT = 'Until this works, run Workspace > Scripts > Stabilis - Update Ranges on the Edit page ' +
@@ -32,6 +33,7 @@ let mainWindow = null;
 let integration = null; // Resolve's module once connected
 let resolve = null;
 let resolvePids = []; // empty: unknown
+let watching = null; // the first search for Resolve's process
 let connecting = false;
 let checking = false;
 let checkAgain = false;
@@ -57,9 +59,14 @@ function send() {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('status', shown);
 }
 
+// Starts the watchdog for Resolve's process. A search that finds nothing is repeated: it may have
+// failed, and without the watchdog a hidden app would stay behind when Resolve crashes.
 async function watchResolve() {
     const pids = await findProcesses('Resolve');
-    if (!pids.length) return; // not found: without Resolve the connection fails, and closing the window quits
+    if (!pids.length) {
+        setTimeout(watchResolve, SEARCH_MS);
+        return;
+    }
     // If none of them started this app, it stays as long as any of them runs
     resolvePids = pids.includes(process.ppid) ? [process.ppid] : pids;
     new Worker(path.join(__dirname, 'watchdog.js'), { workerData: resolvePids }).unref();
@@ -155,6 +162,8 @@ async function connect() {
     connecting = true;
     show('waiting', 'Connecting to Resolve…');
     try {
+        await watching; // the watchdog comes first: a call to Resolve can block this thread
+        if (quitting) return;
         let candidate;
         try {
             candidate = require(MODULE);
@@ -225,7 +234,7 @@ app.on('before-quit', () => {
 
 app.whenReady().then(async () => {
     if (!first) return;
-    const watching = watchResolve();
+    watching = watchResolve();
     // On Windows the menu would be a bar inside the window; copying and closing work without it
     const menus = ['appMenu', 'editMenu', 'windowMenu'].map((role) => ({ role }));
     Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate(menus) : null);
@@ -247,6 +256,5 @@ app.whenReady().then(async () => {
     });
     mainWindow.webContents.on('did-finish-load', send);
     await mainWindow.loadFile(path.join(__dirname, 'index.html'));
-    await watching; // before the first call to Resolve, which can block this thread
     connect();
 });

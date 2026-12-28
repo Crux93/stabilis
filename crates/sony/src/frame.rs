@@ -6,13 +6,17 @@
 
 use std::io;
 use std::path::Path;
-use std::sync::{Arc, atomic::AtomicBool};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use telemetry_parser::tags_impl::{
-    GetWithType, GroupId, GroupedTagMap, TagId, TagMap, TimeVector3, Vector3,
+    GetWithType, GroupId, GroupedTagMap, TagDescription, TagId, TagMap, TagValue, TimeVector3,
+    Vector3,
 };
 use telemetry_parser::{Input, InputOptions, TagFilter};
+
+use crate::memory::{FreeMemory, Watch, free_memory};
 
 /// Error of a file that is not a camera original (or not one we can read).
 const NOT_AN_ORIGINAL: &str = "This file has no motion data from a Sony camera. Use the original file from the camera, \
@@ -183,6 +187,8 @@ pub enum ReadError {
     File(String),
     /// The file will not do, however often it is read.
     Clip(String),
+    /// The file is too long for the memory that is free; this much was left.
+    Memory(FreeMemory),
 }
 
 impl ReadError {
@@ -207,8 +213,25 @@ impl ReadError {
 
 impl std::fmt::Display for ReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (Self::File(text) | Self::Clip(text)) = self;
-        f.write_str(text)
+        match self {
+            Self::File(text) | Self::Clip(text) => f.write_str(text),
+            Self::Memory(free) => {
+                let gb = |bytes: u64| bytes as f64 / f64::from(1 << 30);
+                write!(
+                    f,
+                    "There is not enough free memory to read the motion data of this clip \
+                     ({:.1} GB of RAM, {:.1} GB with the {}). Close other programs, then Stabilis \
+                     tries again.",
+                    gb(free.ram),
+                    gb(free.total),
+                    if cfg!(windows) {
+                        "page file"
+                    } else {
+                        "swap space"
+                    }
+                )
+            }
+        }
     }
 }
 
@@ -217,14 +240,34 @@ impl std::error::Error for ReadError {}
 /// Reads all real-time metadata of a Sony clip. Only the metadata track is
 /// read; no video is decoded.
 pub fn read_clip(path: &Path) -> Result<SonyClip, ReadError> {
+    read_with(path, free_memory)
+}
+
+fn read_with(path: &Path, free: fn() -> Option<FreeMemory>) -> Result<SonyClip, ReadError> {
     let mut file = std::fs::File::open(path).map_err(|e| ReadError::io(&e))?;
     let len = file.metadata().map_err(|e| ReadError::io(&e))?.len();
     let size =
         usize::try_from(len).map_err(|_| ReadError::Clip("The file is too large.".to_owned()))?;
     let cancel = Arc::new(AtomicBool::new(false));
-    let mut input =
-        Input::from_stream_with_options(&mut file, size, path, |_| (), cancel, options())
-            .map_err(|_| ReadError::Clip(NOT_AN_ORIGINAL.to_owned()))?;
+    let watch = Watch::default();
+    let before_sample = |_| {
+        if !watch.enough(free) {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    };
+    let input = Input::from_stream_with_options(
+        &mut file,
+        size,
+        path,
+        before_sample,
+        cancel.clone(),
+        options(),
+    );
+    // A cancelled read succeeds, with the samples up to there
+    if let Some(left) = watch.left.get() {
+        return Err(ReadError::Memory(left));
+    }
+    let mut input = input.map_err(|_| ReadError::Clip(NOT_AN_ORIGINAL.to_owned()))?;
     if input.camera_type() != "Sony" {
         return Err(ReadError::Clip(format!(
             "This clip was recorded by a {} camera. Stabilis works only with clips from Sony cameras.",
@@ -243,7 +286,13 @@ pub fn read_clip(path: &Path) -> Result<SonyClip, ReadError> {
     let mut has_breathing_profile = false;
     let mut frames = Vec::with_capacity(samples.len());
     for sample in samples {
-        let Some(map) = &sample.tag_map else { continue };
+        let Some(mut map) = sample.tag_map else {
+            continue;
+        };
+        for tags in map.values_mut() {
+            tags.retain(|_, tag| !has_impossible_count(tag));
+        }
+        let map = &map;
         if lens_model.is_none() {
             lens_model = get::<String>(map.get(&GroupId::Lens), TagId::DisplayName);
         }
@@ -351,6 +400,8 @@ fn fill_fields(frames: &mut [SonyFrame]) {
 /// every frame in memory: with all of them, reading a 31-minute clip peaked at
 /// 16 GB (in the plugin, inside Resolve's process), most of it lens-breathing
 /// and default-group tags we never use (one of each is needed); now about 4 GB.
+/// Leaving out single tags of the other groups saves nothing: a group takes at
+/// least 6.5 KB per frame, room for 11 tags. `memory.rs` guards the rest.
 fn options() -> InputOptions {
     let groups = [
         GroupId::Imager,
@@ -377,6 +428,27 @@ fn options() -> InputOptions {
         dont_look_for_sidecar_files: true,
         ..InputOptions::default()
     }
+}
+
+/// Whether a table claims more entries than its tag has bytes (a damaged file). telemetry-parser
+/// decodes a tag when its value is first asked for, and gets the memory for all entries before it
+/// reads one: up to 34 GB for one wrong byte. macOS grants that, because the memory is never used;
+/// elsewhere it can fail, which ends the whole program.
+fn has_impossible_count(tag: &TagDescription) -> bool {
+    let (data, at) = match (&tag.value, tag.native_id) {
+        (TagValue::Vec_TimeVector3_i32(v), _) => (&v.raw_data, 0),
+        (TagValue::Vec_Vector3_i16(v), _) => (&v.raw_data, 0),
+        (TagValue::Json(v), Some(0xe421)) => (&v.raw_data, 13),
+        (TagValue::Json(v), Some(0xe423)) => (&v.raw_data, 8),
+        _ => return false,
+    };
+    let Some(&[a, b, c, d]) = data.get(at..at + 4) else {
+        return false;
+    };
+    let count = u32::from_be_bytes([a, b, c, d]);
+    // -1 means that there is no table; for the bands telemetry-parser does not know that
+    let none = count == u32::MAX && tag.native_id != Some(0xe423);
+    count as usize > data.len() && !none
 }
 
 fn get<T: Clone>(map: Option<&TagMap>, id: TagId) -> Option<T>
@@ -521,6 +593,7 @@ fn frame_from_map(map: &GroupedTagMap, timestamp_ms: f64, duration_ms: f64) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_clip;
 
     fn frame(timestamp_ms: f64) -> SonyFrame {
         SonyFrame {
@@ -601,6 +674,30 @@ mod tests {
             other.unwrap_err(),
             ReadError::Clip(NOT_AN_ORIGINAL.to_owned())
         );
+    }
+
+    #[test]
+    fn reading_stops_when_memory_runs_short() {
+        const GB: u64 = 1 << 30;
+        let sample = test_clip::sample([0; 3], 0);
+        let path = std::env::temp_dir().join(format!("stabilis-memory-{}.mp4", std::process::id()));
+        std::fs::write(&path, test_clip::file(&vec![sample; 2000])).unwrap();
+        let enough = || {
+            Some(FreeMemory {
+                ram: 2 * GB,
+                total: 2 * GB,
+            })
+        };
+        const LEFT: FreeMemory = FreeMemory {
+            ram: GB / 4,
+            total: GB / 2,
+        };
+        assert_eq!(read_with(&path, enough).unwrap().frames.len(), 2000);
+        let error = read_with(&path, || Some(LEFT)).unwrap_err();
+        assert_eq!(error, ReadError::Memory(LEFT));
+        let text = error.to_string();
+        assert!(text.contains("(0.2 GB of RAM, 0.5 GB with"), "{text}");
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

@@ -6,9 +6,14 @@
 //! recorded pixels to world rays.
 
 mod frame;
+mod memory;
 mod model;
 mod summary;
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod test_clip;
 
 pub use frame::*;
+pub use memory::{FreeMemory, free_memory};
 pub use model::*;
 pub use summary::*;

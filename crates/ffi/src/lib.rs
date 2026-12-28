@@ -12,13 +12,15 @@ use std::ffi::{CStr, CString, c_char, c_int};
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::UNIX_EPOCH;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Once, OnceLock, PoisonError};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use stabilis_core::CameraModel;
 use stabilis_core::path::{PathParams, Plan, plan};
 use stabilis_core::warp::{Grid, source_map};
-use stabilis_sony::{ReadError, SonyModel, SonyOptions, read_clip, summarize};
+use stabilis_sony::{
+    FreeMemory, ReadError, SonyClip, SonyModel, SonyOptions, free_memory, read_clip, summarize,
+};
 
 use info::ClipInfo;
 use memo::Memo;
@@ -32,7 +34,8 @@ mod text;
 /// Status codes returned by the exports.
 pub const STABILIS_OK: c_int = 0;
 pub const STABILIS_ERROR: c_int = 1;
-/// The source file cannot be read now; another try later may succeed.
+/// The source file cannot be read now; another try later may succeed. The caller may ask again
+/// every few seconds: a file is not read each time (see `Refused`).
 pub const STABILIS_ERROR_FILE: c_int = 2;
 /// The picture has another shape than the clip (a timeline with another aspect ratio).
 pub const STABILIS_ERROR_SHAPE: c_int = 3;
@@ -75,7 +78,7 @@ impl From<ReadError> for Error {
     fn from(e: ReadError) -> Self {
         Self {
             code: match e {
-                ReadError::File(_) => STABILIS_ERROR_FILE,
+                ReadError::File(_) | ReadError::Memory(_) => STABILIS_ERROR_FILE,
                 ReadError::Clip(_) => STABILIS_ERROR,
             },
             text: e.to_string(),
@@ -195,7 +198,31 @@ fn set_error(e: &Error) {
     LAST_ERROR.with(|last| *last.borrow_mut() = (e.code, c_string(&e.text)));
 }
 
+/// Message and place of the last panic, whichever thread it was on (rayon's too).
+static LAST_PANIC: Mutex<String> = Mutex::new(String::new());
+
+fn last_panic() -> MutexGuard<'static, String> {
+    LAST_PANIC.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Keeps what a panic says for the log: a program with a window has no stderr on Windows. The hook
+/// belongs to the copy of Rust's standard library that is linked into the plugin, so it sees only
+/// the engine's panics. Other Rust plugins in the same host have their own.
+fn keep_panics() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            // On one line, and short enough for the strip on the picture
+            let text = info.to_string().replace('\n', " ");
+            *last_panic() = text.chars().take(300).collect();
+            previous(info);
+        }));
+    });
+}
+
 fn guarded<T>(fallback: T, f: impl FnOnce() -> Result<T, Error>) -> T {
+    keep_panics();
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(v)) => v,
         Ok(Err(e)) => {
@@ -205,7 +232,8 @@ fn guarded<T>(fallback: T, f: impl FnOnce() -> Result<T, Error>) -> T {
         Err(_) => {
             set_error(
                 &format!(
-                    "Something went wrong inside Stabilis. Please report it and attach the log ({LOG})."
+                    "Something went wrong inside Stabilis. Please report it and attach the log ({LOG}). [{}]",
+                    last_panic()
                 )
                 .into(),
             );
@@ -273,13 +301,49 @@ fn check_shape(aspect: Option<f64>, params: &StabilisParams) -> Result<(), Error
     Ok(())
 }
 
+/// A file that was too long for the free memory. Reading it up to there takes gigabytes, so it is
+/// read again only when a program has been closed since, and not more than twice a minute.
+struct Refused {
+    error: ReadError,
+    at: Instant,
+    /// Free right after the refusal, without what had been read.
+    free: Option<FreeMemory>,
+}
+
+impl Refused {
+    fn try_again(&self, now: Instant, free: Option<FreeMemory>) -> bool {
+        let more = match (self.free, free) {
+            (Some(then), Some(now)) => now.total >= then.total + (1 << 30),
+            _ => true,
+        };
+        more && now.duration_since(self.at) >= Duration::from_secs(30)
+    }
+}
+
+fn read(file: &FileId) -> Result<SonyClip, ReadError> {
+    // One file at a time: while it is read, a long clip takes gigabytes
+    static READING: LazyLock<Mutex<HashMap<FileId, Refused>>> = LazyLock::new(Mutex::default);
+    let mut refused = READING.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(last) = refused.get(file)
+        && !last.try_again(Instant::now(), free_memory())
+    {
+        return Err(last.error.clone());
+    }
+    refused.remove(file);
+    let clip = read_clip(Path::new(&file.path));
+    if let Err(error @ ReadError::Memory(_)) = &clip {
+        let refusal = Refused {
+            error: error.clone(),
+            at: Instant::now(),
+            free: free_memory(),
+        };
+        refused.insert(file.clone(), refusal);
+    }
+    clip
+}
+
 fn analyse(file: &FileId, params: &StabilisParams) -> Result<Analysis, Error> {
-    let clip = {
-        // One file at a time: while it is read, a long clip takes gigabytes
-        static READING: Mutex<()> = Mutex::new(());
-        let _one = READING.lock().unwrap_or_else(PoisonError::into_inner);
-        read_clip(Path::new(&file.path))?
-    };
+    let clip = read(file)?;
     let summary = summarize(&clip);
     let known = Known {
         aspect: clip
@@ -710,6 +774,47 @@ mod tests {
         let err = unsafe { CStr::from_ptr(stabilis_last_error()) }.to_string_lossy();
         assert!(err.contains("cannot be found"), "{err}");
         assert_eq!(stabilis_last_error_code(), STABILIS_ERROR_FILE);
+    }
+
+    #[test]
+    fn a_panic_leaves_its_message_and_place_in_the_error() {
+        let failed = |f: fn() -> Result<bool, Error>| {
+            assert!(!guarded(false, f));
+            let error = unsafe { CStr::from_ptr(stabilis_last_error()) };
+            error.to_str().unwrap().to_owned()
+        };
+        let here = failed(|| panic!("a table\nof {} entries", 81));
+        assert!(here.contains("attach the log"), "{here}");
+        assert!(here.contains(file!()), "{here}");
+        assert!(here.contains("a table of 81 entries"), "{here}");
+        // As rayon does it: the hook runs on the worker, and not again on the caller
+        let elsewhere = failed(|| {
+            let worker = std::thread::spawn(|| panic!("on a worker"));
+            std::panic::resume_unwind(worker.join().unwrap_err())
+        });
+        assert!(elsewhere.contains("on a worker"), "{elsewhere}");
+        let long = failed(|| panic!("{}", "ż".repeat(5000)));
+        assert!(long.chars().count() < 500);
+    }
+
+    #[test]
+    fn a_clip_refused_for_memory_is_read_again_when_a_program_was_closed() {
+        let gb = 1u64 << 30;
+        let free = |total| Some(FreeMemory { ram: gb, total });
+        let at = Instant::now();
+        let refused = Refused {
+            error: ReadError::Memory(free(gb / 2).unwrap()),
+            at,
+            free: free(4 * gb),
+        };
+        let after = |seconds, now| refused.try_again(at + Duration::from_secs(seconds), now);
+        assert!(!after(3, free(4 * gb)));
+        assert!(!after(3600, free(4 * gb + gb / 2)));
+        assert!(!after(3, free(6 * gb)));
+        assert!(after(30, free(5 * gb)));
+        let e = Error::from(refused.error.clone());
+        assert_eq!(e.code, STABILIS_ERROR_FILE); // so that the plugin asks again
+        assert!(e.text.contains("memory"), "{}", e.text);
     }
 
     #[test]

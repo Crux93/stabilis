@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# A tag like v0.2.0 builds and tests the package and attaches it, with its
-# checksum, to a draft release. Check the draft and publish it by hand.
+# A tag like v0.2.0 builds and tests the installers for macOS, Windows and Linux
+# and attaches them, with their checksums, to a draft release. Check the draft and
+# publish it by hand.
 name: Release
 
 on:
@@ -27,15 +28,23 @@ jobs:
             exit 1
           fi
 
-  build:
+  macos:
+    name: macOS
     needs: version
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
 
+  ports:
+    name: Windows and Linux
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ports.yml
+
   draft:
     name: Draft release
-    needs: build
+    needs: [macos, ports]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -46,23 +55,27 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: installer
+          pattern: installer*
+          merge-multiple: true
           path: dist
       - name: Create the draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          (cd dist && sha256sum --check "Stabilis-$version.pkg.sha256")
-          # The same file under a name that stays: the download button always leads to the latest one
-          cp "dist/Stabilis-$version.pkg" dist/Stabilis.pkg
+          files=("Stabilis-$version.pkg" "Stabilis-$version-Windows.exe" "Stabilis-$version-Linux.tar.gz")
+          (cd dist && sha256sum --check "${files[@]/%/.sha256}")
+          # The same files under names that stay: the download buttons always lead to the latest ones
+          cp "dist/${files[0]}" dist/Stabilis.pkg
+          cp "dist/${files[1]}" dist/Stabilis-Windows.exe
+          cp "dist/${files[2]}" dist/Stabilis-Linux.tar.gz
           # The notes are this version's section of the changelog
           awk -v version="$version" '
             /^## / { found = index($0, version) > 0; next }
             found { print }
           ' CHANGELOG.md > notes.md
-          printf '\n[How to install Stabilis](https://github.com/%s/blob/%s/docs/guide.md#install), also when macOS blocks the file.\n' \
+          printf '\nThe files for Windows and Linux are test versions: nobody has tried them in DaVinci Resolve yet.\n' >> notes.md
+          printf '\n[How to install Stabilis](https://github.com/%s/blob/%s/docs/guide.md#install), also when macOS or Windows blocks the file.\n' \
             "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> notes.md
-          printf '\nSHA-256 of the installer:\n\n```\n%s\n```\n' "$(cat "dist/Stabilis-$version.pkg.sha256")" >> notes.md
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Stabilis $version" --notes-file notes.md \
-            "dist/Stabilis-$version.pkg" "dist/Stabilis-$version.pkg.sha256" "dist/Stabilis.pkg"
+          printf '\nSHA-256 of the files:\n\n```\n%s\n```\n' "$(cd dist && cat "${files[@]/%/.sha256}")" >> notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Stabilis $version" --notes-file notes.md dist/*

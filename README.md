@@ -1,9 +1,14 @@
 <h1><img src="docs/icon.svg" width="56" height="56" align="absmiddle" alt=""> Stabilis</h1>
 
-**Free video stabilization for DaVinci Resolve on the Mac. It uses the gyro data that Sony cameras save in their clips.**
+**Free video stabilization for DaVinci Resolve on the Mac, with test versions for Windows and Linux. It uses the gyro data that Sony cameras save in their clips.**
 
 <p align="center">
-  <a href="https://github.com/Hocide/stabilis/releases/latest/download/Stabilis.pkg"><img src="docs/buttons/download.svg" width="360" height="84" alt="Download Stabilis for macOS, free"></a>
+  <a href="https://github.com/Hocide/stabilis/releases/latest/download/Stabilis.pkg"><img src="docs/buttons/download-macos.svg" width="264" height="84" alt="Download Stabilis for macOS, free"></a>
+  <a href="https://github.com/Hocide/stabilis/releases/latest/download/Stabilis-Windows.exe"><img src="docs/buttons/download-windows.svg" width="264" height="84" alt="Download Stabilis for Windows, free test version"></a>
+  <a href="https://github.com/Hocide/stabilis/releases/latest/download/Stabilis-Linux.tar.gz"><img src="docs/buttons/download-linux.svg" width="264" height="84" alt="Download Stabilis for Linux, free test version"></a>
+</p>
+<p align="center">
+  Nobody has tried the Windows and Linux versions in Resolve yet. <a href="#windows-and-linux-please-help-to-test">Please help to test them</a>.
 </p>
 <p align="center">
   <a href="#install">How to install</a> · <a href="docs/guide.md">Guide</a> · <a href="#problems-and-ideas">Problems and ideas</a> · <a href="https://github.com/Hocide/stabilis/releases">All versions</a>
@@ -21,33 +26,61 @@ Many Sony cameras record how they moved: the gyro, the position of the sensor, t
 - **Corrects rolling shutter** along the way, because it knows when each row of the picture was read.
 - **Keeps one crop for the whole clip.** The picture does not zoom in and out while it plays. You set the largest crop you accept. Where that is not enough, smoothing is reduced for that moment only.
 - **Crops for the part you use.** In Resolve Studio it looks at which parts of a file are on the timeline, so a bump before the first cut does not cost you picture.
-- **Works on the Edit, Color and Fusion pages**, on the GPU.
+- **Works on the Edit, Color and Fusion pages.** On the Mac it runs on the GPU, on Windows and Linux on the processor (CPU).
 - **Tells you when it cannot work.** A red strip on the picture says why, instead of a clip that quietly stays shaky.
-- **Stays on your Mac.** Stabilis does not connect to the internet.
+- **Stays on your computer.** Stabilis does not connect to the internet.
 
 ## What you need
 
-- A Mac with Apple silicon and macOS 15 or newer, because Resolve 21.1 needs it. On Intel Macs only the automatic tests have run; nobody has tried it in Resolve there.
 - DaVinci Resolve **21.1 or newer** from the [Blackmagic Design website](https://www.blackmagicdesign.com/products/davinciresolve). Stabilis was tested in Resolve **Studio**. The free edition should run the effect, but not the add-ons that find the used parts of a clip, and it is untested. The Mac App Store edition is untested too.
+- One of these systems:
+  - **macOS** 15 or newer on a Mac with Apple silicon, because Resolve 21.1 needs it. On Intel Macs only the automatic tests have run; nobody has tried it in Resolve there.
+  - **Windows** 10 or 11, 64-bit. Test version.
+  - **Linux** on a 64-bit Intel or AMD processor with glibc 2.28 or newer, such as Rocky Linux 8 or Ubuntu 20.04 and newer. Test version. You need Resolve **Studio** there, because the free edition for Linux does not open the H.264 and H.265 files of these cameras.
 - **Original files** from the camera. Proxies and converted copies have no gyro data.
-
-There is no version for Windows or Linux yet.
 
 ## Install
 
-1. **[Download Stabilis.pkg](https://github.com/Hocide/stabilis/releases/latest/download/Stabilis.pkg)**.
-2. Save your work and quit DaVinci Resolve.
-3. Open the downloaded file. The first time, macOS says that it cannot check it: click **Done**.
-4. Open **System Settings > Privacy & Security**, scroll down to the message about Stabilis and click **Open Anyway**.
-5. Follow the installer, then start Resolve.
+Save your work and quit DaVinci Resolve first.
 
-macOS asks because the installer has no paid Apple signature. The [release page](https://github.com/Hocide/stabilis/releases/latest) shows a checksum, so you can [check your download](docs/guide.md#check-the-download).
+**macOS**
+
+1. **[Download Stabilis.pkg](https://github.com/Hocide/stabilis/releases/latest/download/Stabilis.pkg)** and open it. The first time, macOS says that it cannot check the file: click **Done**.
+2. Open **System Settings > Privacy & Security**, scroll down to the message about Stabilis and click **Open Anyway**.
+3. Follow the installer, then start Resolve.
+
+**Windows** (test version)
+
+1. **[Download Stabilis-Windows.exe](https://github.com/Hocide/stabilis/releases/latest/download/Stabilis-Windows.exe)** and open it. If you see "Windows protected your PC", click **More info > Run anyway**.
+2. Follow the installer, then start Resolve.
+
+On a computer where Smart App Control is on, Windows 11 can [block Stabilis](docs/guide.md#if-windows-blocks-stabilis).
+
+**Linux** (test version)
+
+1. **[Download Stabilis-Linux.tar.gz](https://github.com/Hocide/stabilis/releases/latest/download/Stabilis-Linux.tar.gz)** and unpack it.
+2. Open a terminal in the unpacked folder and run `./install.sh`. Then start Resolve.
+
+macOS and Windows ask because the installers have no paid signature. The [release page](https://github.com/Hocide/stabilis/releases/latest) shows checksums, so you can [check your download](docs/guide.md#check-the-download).
 
 To update, install the new version the same way. [How to uninstall](docs/guide.md#uninstall)
 
+## Windows and Linux: please help to test
+
+These versions are new. GitHub's machines build and test them without Resolve: a made-up clip is stabilized, and the picture agrees with the engine to 0.03 pixels. We cannot run Resolve on Windows or Linux ourselves, so **you may be the first person who tries it**. Use a copy of your project.
+
+- They work on the processor, not on the graphics card. 4K will probably play slower than real time. [Two things help](docs/guide.md#slow-playback-on-windows-and-linux): Resolve's render cache, or a 1920×1080 timeline while you edit.
+- On Linux there is no Stabilis window, because Resolve does not offer it there. A script does the same job.
+
+[What to try](docs/testing-windows-linux.md) is a short list. Please tell us the result, good or bad:
+
+<p align="center">
+  <a href="https://github.com/Hocide/stabilis/issues/new?template=test-report.yml"><img src="docs/buttons/test.svg" width="302" height="46" alt="Report a Windows or Linux test"></a>
+</p>
+
 ## Use
 
-1. **Resolve Studio only:** choose **Workspace > Workflow Integrations > Stabilis**, once after every start of Resolve. You can close its window; it keeps working.
+1. **Resolve Studio only:** choose **Workspace > Workflow Integrations > Stabilis**, once after every start of Resolve. You can close its window; it keeps working. On Linux run **Workspace > Scripts > Stabilis - Update Ranges** on the Edit page instead, after editing.
 2. On the **Edit** page open **Effects > Open FX > Filters** and drag **Stabilis** onto a clip. On the Color page, add it as a node.
 3. Play the clip. If you want it steadier, raise **Smoothing** in the Inspector.
 
@@ -118,13 +151,13 @@ Does that not help, or do you have an idea? Each button opens a short form. You 
 
 ## For developers
 
-The engine is written in Rust, the plugin in C++ and Metal. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and test it, and [docs/how-it-works.md](docs/how-it-works.md) explains the method. There is also a command-line renderer.
+The engine is written in Rust, the plugin in C++, with Metal on the Mac. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and test it, and [docs/how-it-works.md](docs/how-it-works.md) explains the method. There is also a command-line renderer.
 
 ## License and credits
 
 Stabilis is free software under the [GNU GPL, version 3 or later](LICENSE). It comes without any warranty.
 
-- The camera model follows the Sony support in [Gyroflow](https://github.com/gyroflow/gyroflow) (GPL-3.0), and parts of the code are derived from it. If you need more cameras, more formats or Windows, try Gyroflow.
+- The camera model follows the Sony support in [Gyroflow](https://github.com/gyroflow/gyroflow) (GPL-3.0), and parts of the code are derived from it. If you need more cameras, more formats, or a proven version for Windows or Linux, try Gyroflow.
 - The gyro data is read with [telemetry-parser](https://github.com/AdrianEddy/telemetry-parser) by Adrian, who also writes Gyroflow.
 - The plugin uses the [OpenFX](https://openeffects.org) headers.
 

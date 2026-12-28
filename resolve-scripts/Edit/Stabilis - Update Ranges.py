@@ -187,7 +187,10 @@ def is_valid(data):
 
 
 def load(ranges_file):
-    """Reads "files". A file that makes no sense is kept as ranges.bad.json; returns (files, damaged)."""
+    """Reads "files"; returns (files, damaged).
+
+    A file that makes no sense or cannot be read is kept as ranges.bad.json, and damaged is True.
+    """
     try:
         with open(ranges_file, encoding="utf-8") as f:
             data = json.load(f)
@@ -196,7 +199,8 @@ def load(ranges_file):
     except FileNotFoundError:
         return {}, False
     except PermissionError:
-        raise  # in use, see save
+        if sys.platform == "win32":
+            raise  # in use, see save
     except (OSError, ValueError):
         pass
     os.replace(ranges_file, os.path.join(os.path.dirname(ranges_file), "ranges.bad.json"))
@@ -228,17 +232,20 @@ def save(ranges_file, current, now=None):
     On Windows a file can be neither read nor replaced in a moment when another program has it
     open: the effect, the integration or a virus scanner. Then this tries again for a second, each
     time from reading the file on, because the integration may just have written something new.
+    Elsewhere such an error does not pass by itself.
     """
+    damaged = False  # stays True: after a failed write the next try no longer finds the damaged file
     for tries_left in reversed(range(10)):
         try:
-            files, damaged = load(ranges_file)
+            files, bad = load(ranges_file)
+            damaged = damaged or bad
             updated = update(files, current, datetime.now().timestamp() if now is None else now)
             changed = json.dumps(updated) != json.dumps(files)
             if changed:
                 store(ranges_file, updated)
             return changed, damaged
         except PermissionError:
-            if not tries_left:
+            if not tries_left or sys.platform != "win32":
                 raise
             sleep(0.1)
 

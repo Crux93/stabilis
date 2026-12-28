@@ -34,6 +34,13 @@ function tempFile(t) {
     return path.join(folder, 'Stabilis', 'ranges.json');
 }
 
+// Only on Windows can a file be in use by another program
+function pretend(t, platform) {
+    const real = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { ...real, value: platform });
+    t.after(() => Object.defineProperty(process, 'platform', real));
+}
+
 const current = {
     key: 'p1/t1', timeline: 'Edit', project: 'Film',
     files: { '/v/Zażółć/C0001.MP4': { ranges: [[300, 599]], frames: 876 } },
@@ -131,6 +138,7 @@ test('save: waits while another program has the file open', async (t) => {
 });
 
 test('save: tries a locked file again from the start', async (t) => {
+    pretend(t, 'win32');
     const file = tempFile(t);
     // The script has the file open and changes it before the second try
     const rename = t.mock.method(fs, 'renameSync', () => {
@@ -146,6 +154,7 @@ test('save: tries a locked file again from the start', async (t) => {
 
 for (const name of ['renameSync', 'readFileSync']) {
     test(`save: a file that stays locked is left as it is (${name})`, async (t) => {
+        pretend(t, 'win32');
         const file = tempFile(t);
         await ranges.save(file, current, Date.parse(now));
         const locked = t.mock.method(fs, name, () => {
@@ -158,6 +167,34 @@ for (const name of ['renameSync', 'readFileSync']) {
         assert.deepEqual(Object.keys(ranges.load(file).files), Object.keys(current.files));
     });
 }
+
+test('save: a damaged file is reported even when the new one cannot be written at once', async (t) => {
+    pretend(t, 'win32');
+    const file = tempFile(t);
+    fs.mkdirSync(path.dirname(file));
+    fs.writeFileSync(file, 'damaged');
+    const rename = fs.renameSync;
+    let writes = 0;
+    t.mock.method(fs, 'renameSync', (from, to) => {
+        if (to === file && ++writes === 1) throw Object.assign(new Error('in use'), { code: 'EPERM' });
+        rename(from, to);
+    });
+    assert.deepEqual(await ranges.save(file, current, Date.parse(now)), { changed: true, damaged: true });
+    assert.equal(writes, 2);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)).sort(), ['ranges.bad.json', 'ranges.json']);
+});
+
+test('save: a file that the user may not read is set aside, except on Windows', async (t) => {
+    pretend(t, 'darwin');
+    const file = tempFile(t);
+    await ranges.save(file, other, Date.parse(now));
+    t.mock.method(fs, 'readFileSync', () => {
+        throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    }, { times: 1 });
+    assert.deepEqual(await ranges.save(file, current, Date.parse(now)), { changed: true, damaged: true });
+    assert.deepEqual(fs.readdirSync(path.dirname(file)).sort(), ['ranges.bad.json', 'ranges.json']);
+    assert.deepEqual(Object.keys(ranges.load(file).files), Object.keys(current.files));
+});
 
 test('store: a failed write leaves the old file and no temporary one', async (t) => {
     const file = tempFile(t);

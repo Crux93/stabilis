@@ -41,12 +41,16 @@ function processIds(output) {
 }
 
 // The process ids of a program; none when it does not run or the command failed.
-function findProcesses(program) {
-    const [file, args] = listCommand(program);
+async function findProcesses(program) {
     const options = { encoding: 'utf8', windowsHide: true, timeout: 10000 }; // no console window flashes up
-    return new Promise((done) => {
-        execFile(file, args, options, (_error, output) => done(processIds(output)));
-    });
+    try {
+        const [file, args] = listCommand(program);
+        return await new Promise((done) => {
+            execFile(file, args, options, (_error, output) => done(processIds(output)));
+        });
+    } catch {
+        return []; // some errors, like a command blocked by a policy, are thrown instead of handed over
+    }
 }
 
 // Any other error than "no such process" (another user's process, for example) means that it runs.

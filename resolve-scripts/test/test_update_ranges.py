@@ -114,6 +114,11 @@ class ReadTimelineTest(unittest.TestCase):
         self.assertEqual(nested, 3)
 
 
+def on_system(platform):
+    """Only on Windows can a file be in use by another program."""
+    return mock.patch.object(ranges.sys, "platform", platform)
+
+
 class FileTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -175,7 +180,7 @@ class FileTest(unittest.TestCase):
 
         patch = mock.patch.object(ranges.os, "replace", locked_once)
         patch.start()
-        with mock.patch.object(ranges, "sleep") as sleep:
+        with on_system("win32"), mock.patch.object(ranges, "sleep") as sleep:
             self.assertEqual(ranges.save(self.file, current("p1/t1", "/v/C1.MP4"), NOW), (True, False))
             self.assertEqual(sleep.call_count, 1)
         self.assertEqual(sorted(ranges.load(self.file)[0]), ["/v/C1.MP4", "/v/C2.MP4"])  # neither writer lost its part
@@ -185,11 +190,46 @@ class FileTest(unittest.TestCase):
         on = resolve(timeline([clip("/v/C2.MP4", "Video")]))
         locked = mock.Mock(side_effect=PermissionError(13, "in use"))
         for name, target in [("replace", ranges.os), ("open", ranges)]:  # it cannot be written, or not even read
-            with self.subTest(name), mock.patch.object(ranges, "sleep"), \
+            with self.subTest(name), on_system("win32"), mock.patch.object(ranges, "sleep"), \
                     mock.patch.object(target, name, locked, create=True):
                 self.assertIn("Could not save", ranges.run(on, self.file)[0][0])
             self.assertEqual(os.listdir(os.path.dirname(self.file)), ["ranges.json"])
             self.assertEqual(list(ranges.load(self.file)[0]), ["/v/C1.MP4"])
+
+    def test_a_damaged_file_is_reported_even_when_the_new_one_cannot_be_written_at_once(self):
+        os.makedirs(os.path.dirname(self.file))
+        with open(self.file, "w") as f:
+            f.write("damaged")
+        real, refused = os.replace, []
+
+        def refuse_first(source, target):
+            if target == self.file and not refused:
+                refused.append(target)
+                raise PermissionError(13, "in use")
+            real(source, target)
+
+        with on_system("win32"), mock.patch.object(ranges, "sleep"), \
+                mock.patch.object(ranges.os, "replace", refuse_first):
+            summary, _ = ranges.run(resolve(timeline([clip("/v/C1.MP4", "Video")])), self.file)
+        self.assertEqual(refused, [self.file])
+        self.assertIn("ranges.bad.json", summary[1])
+
+    def test_a_file_that_the_user_may_not_read_is_set_aside_except_on_windows(self):
+        ranges.run(resolve(timeline([clip("/v/C1.MP4", "Video")])), self.file)
+        real, refused = open, []
+
+        def refuse_first(file, *args, **kwargs):
+            if not refused:
+                refused.append(file)
+                raise PermissionError(13, "Permission denied")
+            return real(file, *args, **kwargs)
+
+        with on_system("linux"), mock.patch.object(ranges, "open", refuse_first, create=True):
+            summary, _ = ranges.run(resolve(timeline([clip("/v/C2.MP4", "Video")])), self.file)
+        self.assertEqual(refused, [self.file])
+        self.assertIn("ranges.bad.json", summary[1])
+        self.assertEqual(sorted(os.listdir(os.path.dirname(self.file))), ["ranges.bad.json", "ranges.json"])
+        self.assertEqual(list(ranges.load(self.file)[0]), ["/v/C2.MP4"])
 
     def test_explains_what_went_wrong(self):
         self.assertIn("No timeline is open", ranges.run(resolve(None), self.file)[0][0])

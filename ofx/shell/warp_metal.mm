@@ -163,17 +163,30 @@ extern "C" bool stabilis_metal_copy(void* queue_ptr, void* src_ptr, void* dst_pt
 }
 
 // Command buffers of one queue run in commit order, so this lands on top of the copy or warp queued before it.
-extern "C" bool stabilis_metal_overlay(void* queue_ptr, void* dst_ptr, size_t offset, const void* bytes, size_t size) {
+extern "C" bool stabilis_metal_overlay(void* queue_ptr, void* dst_ptr, size_t offset, size_t dst_row_bytes,
+                                       const void* bytes, size_t row, size_t rows) {
     @autoreleasepool {
         id<MTLCommandQueue> queue = (__bridge id<MTLCommandQueue>)queue_ptr;
         id<MTLBuffer> dst = (__bridge id<MTLBuffer>)dst_ptr;
-        if (!queue || !dst || !bytes || dst.length < offset + size) return false;
-        id<MTLBuffer> from = [queue.device newBufferWithBytes:bytes length:size options:MTLResourceStorageModeShared];
+        if (!queue || !dst || !bytes || rows < 1) return false;
+        if (dst.length < offset + (rows - 1) * dst_row_bytes + row) return false;
+        id<MTLBuffer> from = [queue.device newBufferWithBytes:bytes
+                                                       length:rows * row
+                                                      options:MTLResourceStorageModeShared];
         id<MTLCommandBuffer> commands = [queue commandBuffer];
         id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
         if (!from || !blit) return false;
         commands.label = @"Stabilis banner";
-        [blit copyFromBuffer:from sourceOffset:0 toBuffer:dst destinationOffset:offset size:size];
+        if (dst_row_bytes == row) {
+            [blit copyFromBuffer:from sourceOffset:0 toBuffer:dst destinationOffset:offset size:rows * row];
+        } else {
+            for (size_t y = 0; y < rows; ++y)
+                [blit copyFromBuffer:from
+                         sourceOffset:y * row
+                             toBuffer:dst
+                    destinationOffset:offset + y * dst_row_bytes
+                                 size:row];
+        }
         [blit endEncoding];
         commit(commands);
         return true;

@@ -146,12 +146,13 @@ function isValid(data) {
 }
 
 // On Windows a file can be neither read nor replaced in a moment when another program has it
-// open: the effect, the script or a virus scanner.
+// open: the effect, the script or a virus scanner. Elsewhere these errors do not pass by themselves.
 function isInUse(error) {
-    return ['EPERM', 'EACCES', 'EBUSY'].includes(error.code);
+    return process.platform === 'win32' && ['EPERM', 'EACCES', 'EBUSY'].includes(error.code);
 }
 
-// Reads "files". A file that makes no sense is kept as ranges.bad.json next to it, and damaged is true.
+// Reads "files". A file that makes no sense or cannot be read is kept as ranges.bad.json next to it,
+// and damaged is true.
 function load(rangesFile) {
     try {
         const data = JSON.parse(fs.readFileSync(rangesFile, 'utf8'));
@@ -183,9 +184,11 @@ function store(rangesFile, files) {
 // A file in use is tried again for a second, each time from reading it on:
 // it may be the script that has just written something new.
 async function save(rangesFile, current, now = Date.now()) {
+    let damaged = false; // stays true: after a failed write the next try no longer finds the damaged file
     for (let tries = 10; ; tries--) {
         try {
-            const { files, damaged } = load(rangesFile);
+            const { files, damaged: bad } = load(rangesFile);
+            damaged = damaged || bad;
             const updated = update(files, current, now);
             const changed = JSON.stringify(updated) !== JSON.stringify(files);
             if (changed) store(rangesFile, updated);

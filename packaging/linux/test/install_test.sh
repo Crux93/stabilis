@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Installs the archive for real on a throwaway CI machine, as root or as a user with sudo,
-# runs the installed plugin outside Resolve, removes it and checks that nothing is left.
+# Installs the archive for real on a throwaway CI machine, as root or as a user with sudo, tries
+# it while a program with Resolve's command line runs, runs the installed plugin outside Resolve,
+# removes it and checks that nothing is left.
 #   packaging/linux/test/install_test.sh ARCHIVE HARNESS CLIP
 set -euo pipefail
 
@@ -12,7 +13,8 @@ clip="$3"
 bundle="/usr/OFX/Plugins/Stabilis.ofx.bundle"
 shared="/opt/resolve/Fusion/Scripts/Edit"
 own="$HOME/.local/share/DaVinciResolve/Fusion/Scripts/Edit"
-work="$(mktemp -d)/un packed"
+temp="$(mktemp -d)"
+work="$temp/un packed"
 mkdir "$work"
 tar -C "$work" -xzf "$archive"
 package="$(echo "$work"/Stabilis-*-Linux)"
@@ -29,10 +31,19 @@ check() {  # check FOLDER OWNER: everything is in place, and the scripts are onl
         fail "the scripts are there twice"
 }
 
+echo "== Resolve is running"
+mkfifo "$temp/wait"  # nobody writes to it, so the program waits until it is stopped
+(exec -a /opt/resolve/bin/resolve bash -c 'read -r <> "$1"' bash "$temp/wait") > /dev/null 2>&1 &
+sleep 1
+if "$package/install.sh"; then fail "went on while Resolve was running"; fi
+[[ ! -e $bundle ]] || fail "installed something while Resolve was running"
+kill $!
+wait $! || true
+
 echo "== first installation, without Resolve"
 "$package/install.sh"
 check "$own" "$(id -un)"
-"$harness" "$bundle/Contents/Linux-x86-64/Stabilis.ofx" "$clip" 50
+HARNESS_MUST_STABILIZE=1 "$harness" "$bundle/Contents/Linux-x86-64/Stabilis.ofx" "$clip" 50
 
 echo "== installation over it, with Resolve's folder in /opt"
 as_root mkdir -p "$shared"

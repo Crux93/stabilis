@@ -122,7 +122,7 @@ The script "Stabilis - Stabilize Selected" (Resolve Studio) works without this f
 
 ## Resampling
 
-The engine calculates the source position for a grid of points 16 pixels apart. The plugin interpolates between them with a smooth curve and resamples the frame once, with a Lanczos filter, on the GPU (Metal) or on the CPU. The step is purely geometric: it does not depend on the colour space, so log footage works like any other.
+The engine calculates the source position for a grid of points 16 pixels apart. The plugin interpolates between them with a smooth curve and resamples the frame once, with a Lanczos filter, on the GPU (Metal, on macOS) or on the CPU (on Windows and Linux). The step is purely geometric: it does not depend on the colour space, so log footage works like any other.
 
 The engine is written in Rust and has no graphics code. The same engine drives the plugin and the command-line renderer `stabilis render`.
 

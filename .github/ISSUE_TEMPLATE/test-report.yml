@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Windows or Linux test
+description: Tell us how the test version for Windows or Linux works in Resolve, good or bad.
+title: "Test on Windows or Linux: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing. Nobody here can run Resolve on Windows or Linux, so every report counts, also a short one. [What to try](https://github.com/Hocide/stabilis/blob/main/docs/testing-windows-linux.md)
+        This page is public, so leave out names of clients and projects.
+  - type: input
+    id: system
+    attributes:
+      label: System and version
+      placeholder: "Windows 11 25H2, or Rocky Linux 8.10"
+    validations:
+      required: true
+  - type: input
+    id: computer
+    attributes:
+      label: Processor and graphics card
+      placeholder: "Ryzen 7 7700, GeForce RTX 4060"
+    validations:
+      required: true
+  - type: input
+    id: resolve
+    attributes:
+      label: DaVinci Resolve version and edition
+      description: In Resolve, open DaVinci Resolve > About DaVinci Resolve.
+      placeholder: "Studio 21.2.2"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Stabilis version
+      description: It is on the first page of the Windows installer, and on Linux at the top of README.txt.
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: camera
+    attributes:
+      label: Camera, resolution and frame rate
+      placeholder: "ZV-E1, 4K 25p"
+  - type: dropdown
+    id: appeared
+    attributes:
+      label: Did Stabilis appear in the Effects list?
+      options:
+        - "Yes"
+        - Yes, but only after I switched it on or renamed Resolve's list of plugins
+        - "No"
+        - I could not install it
+    validations:
+      required: true
+  - type: dropdown
+    id: stabilized
+    attributes:
+      label: Was the clip stabilized?
+      options:
+        - Yes, and it looks right
+        - Yes, but something looks wrong
+        - No, the picture did not change
+        - No, there was a red strip
+        - Resolve stopped or crashed
+        - I did not get that far
+    validations:
+      required: true
+  - type: dropdown
+    id: playback
+    attributes:
+      label: Did playback keep up?
+      options:
+        - Yes, at the frame rate of the timeline
+        - No, it was slower
+        - I did not get that far
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: What did you see? Copy the text of a red strip or an error message word for word. If playback was slow, add the frame rate that Resolve shows and the size of the timeline.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        Drag `stabilis.log` into this field, also when everything works. The log holds the names of your video files and can hold the names of folders. Look through it before you post it. If there is no log, write "no log". It is in this folder:
+
+        - Windows: enter `%LOCALAPPDATA%\Stabilis\Logs` in the address bar of the File Explorer.
+        - Linux: `~/.local/share/Stabilis/Logs`

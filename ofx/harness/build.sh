@@ -6,7 +6,8 @@
 # its own copy.
 #   ofx/dev/build.sh && ofx/harness/build.sh
 #   build/harness build/StabilisProbe.ofx.bundle/Contents/MacOS/StabilisProbe.ofx CLIP FRAME [FOCAL_MM]
-# For a clip the engine refuses it checks the red strip; HARNESS_BANNER=DIR saves the strips there.
+# For a clip the engine refuses it checks the red strip; with HARNESS_MUST_STABILIZE=1 it fails.
+# HARNESS_BANNER=DIR saves the strips there.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"

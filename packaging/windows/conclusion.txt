@@ -12,4 +12,19 @@ This is a test version. Please tell us what works and what does not:
 https://github.com/Hocide/stabilis/issues
 
 Guide:
-https://github.com/Hocide/stabilis/blob/v@VERSION@/docs/guide.md
+https://github.com/Hocide/stabilis/blob/@REF@/docs/guide.md
+
+
+If it does not work
+
+Stabilis is not in the list of effects:
+1. In Resolve open DaVinci Resolve > Preferences > System > Video Plugins. If Stabilis is switched off there, switch it on, save and restart Resolve.
+2. If that does not help, quit Resolve, rename this file and start Resolve again:
+%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\OFXPluginCacheV2.xml
+Resolve can note in it that a plugin did not load, and then it does not try that plugin again, not even a newer version. Without the file it examines all plugins again, so this start can take longer.
+
+Stabilis is not signed. That is why Windows warns about the installer; More info > Run anyway opens it. Smart App Control in Windows 11, if it is on, can block the installer and also the effect. It has no exceptions for single programs.
+
+Please report every problem at the address above. Write what you did and what you saw, your version of Windows, your graphics card, the version and edition of Resolve, and that you have Stabilis @VERSION@. Attach the log:
+%LOCALAPPDATA%\Stabilis\Logs\stabilis.log
+If there is no such file, write that too: then Resolve did not load Stabilis. The log holds the names of your video files and can hold names of folders. Look through it before you post it.

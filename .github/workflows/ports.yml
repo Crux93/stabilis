@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The Windows and Linux versions: tests, both installers, and each installer run for real with
 # the installed plugin rendering outside Resolve. For the branch the ports are made on, for
-# every change on main and for every pull request. macOS has its own workflow, ci.yml.
+# every change on main and for every pull request. release.yml calls it too, so a release has
+# the files that were tested here. macOS has its own workflow, ci.yml.
 # Actions and the container are pinned, because a tag can be moved.
 name: Windows and Linux
 
@@ -14,6 +15,8 @@ on:
 permissions:
   contents: read
 
+# When release.yml calls this file, the names are "Release" and the tag: a push to main does not
+# cancel that run, and it does not wait for one
 concurrency:
   group: ports-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -73,10 +76,11 @@ jobs:
       - name: Render with the built plugin, outside Resolve
         run: |
           plugin="$(echo build/linux/Stabilis-*-Linux/Stabilis.ofx.bundle/Contents/Linux-x86-64/Stabilis.ofx)"
-          # There is no footage in the repository: a made-up clip with gyro data has to be stabilized,
-          # and with a file it cannot read, the plugin has to draw its red strip
+          # There is no footage in the repository: a made-up clip with gyro data has to be stabilized
+          # (without the variable a red strip would do), and with a file it cannot read, the plugin
+          # has to draw its red strip
           python3 tools/gen-test-clips/gyro_clip.py "$RUNNER_TEMP/gyro.mp4"
-          build/linux/cmake/harness "$plugin" "$RUNNER_TEMP/gyro.mp4" 50
+          HARNESS_MUST_STABILIZE=1 build/linux/cmake/harness "$plugin" "$RUNNER_TEMP/gyro.mp4" 50
           echo "not a video" > "$RUNNER_TEMP/clip.mp4"
           build/linux/cmake/harness "$plugin" "$RUNNER_TEMP/clip.mp4" 0
       - name: Install, run and remove it in this container, as root
@@ -157,7 +161,7 @@ jobs:
         run: |
           plugin=build/windows/stage/Stabilis.ofx.bundle/Contents/Win64/Stabilis.ofx
           python tools/gen-test-clips/gyro_clip.py "$RUNNER_TEMP/gyro.mp4"
-          build/windows/cmake/Release/harness "$plugin" "$RUNNER_TEMP/gyro.mp4" 50
+          HARNESS_MUST_STABILIZE=1 build/windows/cmake/Release/harness "$plugin" "$RUNNER_TEMP/gyro.mp4" 50
           echo "not a video" > "$RUNNER_TEMP/clip.mp4"
           build/windows/cmake/Release/harness "$plugin" "$RUNNER_TEMP/clip.mp4" 0
       - name: Install, run and remove it on this machine

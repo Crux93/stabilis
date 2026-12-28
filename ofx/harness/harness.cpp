@@ -11,13 +11,18 @@
 // centre (stabilis_map with a 1 px step), which checks the map interpolation,
 // the row flip and the render scale handling end to end. It renders at full
 // size, at half size, at a size scaled unequally in the two directions (as
-// Resolve's thumbnails are) and with padded rows.
+// Resolve's thumbnails are), with padded rows and with the top row first in
+// memory (CPU path only: OpenFX allows it for no other).
 // Then the strips at the top of the picture: the clip info, and the red one for
 // a frame that is not in the file, a vertical timeline and a missing file, and
-// what the Inspector shows as the recorded focal length on the way. Last, the
+// what the Inspector shows as the recorded focal length on the way. Then the
 // same clip under a path with spaces and letters outside ASCII.
+// Before all this it opens the plugin, asks what is in it and closes it again, as
+// the helper program of Resolve on Linux does. At the end it unloads the plugin.
+// The engine's worker threads never end, so the code has to stay in memory.
 // For a clip the engine refuses (e.g. no gyro data) it checks only the red
-// strip and that path. HARNESS_BANNER=DIR saves every strip there as NAME.ppm.
+// strip and that path. With HARNESS_MUST_STABILIZE=1 such a clip is a failure.
+// HARNESS_BANNER=DIR saves every strip there as NAME.ppm.
 //
 //   harness BUNDLE_BINARY CLIP FRAME [FOCAL_MM]
 
@@ -32,6 +37,7 @@
 #include <map>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #if defined(_WIN32)
@@ -75,6 +81,10 @@ Function* entry_point(Library lib, const char* name) {
     return reinterpret_cast<Function*>(reinterpret_cast<void*>(GetProcAddress(lib, name)));
 }
 
+bool close_library(Library lib) { return FreeLibrary(lib) != 0; }
+
+bool in_memory(const fs::path& path) { return GetModuleHandleW(path.filename().c_str()) != nullptr; }
+
 void set_home(const fs::path& folder) { SetEnvironmentVariableW(L"LOCALAPPDATA", folder.c_str()); }
 
 unsigned long process_id() { return GetCurrentProcessId(); }
@@ -93,6 +103,10 @@ template <class Function>
 Function* entry_point(Library lib, const char* name) {
     return reinterpret_cast<Function*>(dlsym(lib, name));
 }
+
+bool close_library(Library lib) { return dlclose(lib) == 0; }
+
+bool in_memory(const fs::path& path) { return dlopen(path.c_str(), RTLD_NOW | RTLD_NOLOAD) != nullptr; }
 
 void set_home(const fs::path& folder) { setenv("HOME", folder.c_str(), 1); }
 
@@ -315,23 +329,29 @@ void init_suites() {
     g_param_suite.paramSetValue = paramSetValue;
 }
 
-// Size of the picture handed to the plugin.
+// Size of the picture handed to the plugin, and how it lies in memory.
 struct PictureSize {
     int w, h;
     double sx = 1.0, sy = 1.0;  // render scale
     int pad = 0;                // unused pixels at the end of every row
+    bool top_first = false;     // the top row comes first in memory, so the row stride is negative
     int stride() const { return w + pad; }
     size_t floats() const { return (size_t)stride() * h * 4; }
+    // Where the pixel is, in floats. Rows go up: y = 0 is the bottom row
+    size_t at(int x, int y) const { return 4 * ((size_t)(top_first ? h - 1 - y : y) * stride() + x); }
 };
+
+// In the output before a render. No picture and no strip has such a value.
+constexpr float kUnwritten = -3.0f;
 
 void set_image(Clip& clip, void* data, const PictureSize& size) {
     PropSet& im = clip.image;
     OfxPropertySetHandle hd = reinterpret_cast<OfxPropertySetHandle>(&im);
-    propSetPointer(hd, kOfxImagePropData, 0, data);
+    propSetPointer(hd, kOfxImagePropData, 0, data);  // the lower left pixel
     const int bounds[4] = {0, 0, size.w, size.h};
     propSetIntN(hd, kOfxImagePropBounds, 4, bounds);
     propSetIntN(hd, kOfxImagePropRegionOfDefinition, 4, bounds);
-    propSetInt(hd, kOfxImagePropRowBytes, 0, size.stride() * 16);
+    propSetInt(hd, kOfxImagePropRowBytes, 0, size.stride() * (size.top_first ? -16 : 16));
     propSetString(hd, kOfxImageEffectPropPixelDepth, 0, kOfxBitDepthFloat);
     propSetString(hd, kOfxImageEffectPropComponents, 0, kOfxImageComponentRGBA);
 }
@@ -395,7 +415,7 @@ Host* g_ui = nullptr;  // the host whose parameters the plugin changes
 
 struct Pictures {
     PictureSize size;
-    std::vector<float> in, cpu, metal;  // `metal` stays empty in a build without that path
+    std::vector<float> in, cpu, metal;  // `metal` stays empty where there is no such path
     bool ok = false;
 };
 
@@ -409,10 +429,10 @@ Pictures render(Host& host, int frame, const PictureSize& size) {
     p.in.assign(size.floats(), -7.0f);
     for (int y = 0; y < size.h; ++y)
         for (int x = 0; x < size.w; ++x) {
-            float* px = &p.in[4 * ((size_t)y * size.stride() + x)];
+            float* px = &p.in[size.at(x, y)];
             px[0] = (float)x; px[1] = (float)y; px[2] = 0.0f; px[3] = 1.0f;
         }
-    p.cpu.assign(p.in.size(), 0.0f);
+    p.cpu.assign(p.in.size(), kUnwritten);
 
     PropSet args;
     OfxPropertySetHandle a = reinterpret_cast<OfxPropertySetHandle>(&args);
@@ -425,8 +445,8 @@ Pictures render(Host& host, int frame, const PictureSize& size) {
 
     Clip& source = host.effect.clips[kOfxImageEffectSimpleSourceClipName];
     Clip& output = host.effect.clips[kOfxImageEffectOutputClipName];
-    set_image(source, p.in.data(), size);
-    set_image(output, p.cpu.data(), size);
+    set_image(source, &p.in[size.at(0, 0)], size);
+    set_image(output, &p.cpu[size.at(0, 0)], size);
     propSetInt(a, kOfxImageEffectPropMetalEnabled, 0, 0);
     const auto start = std::chrono::steady_clock::now();
     const int cpu = host.call(kOfxImageEffectActionRender, &args);
@@ -434,7 +454,11 @@ Pictures render(Host& host, int frame, const PictureSize& size) {
     p.ok = cpu == kOfxStatOK;
 
 #if defined(HARNESS_METAL)
-    p.metal.assign(p.in.size(), 0.0f);
+    if (size.top_first) {  // not allowed for buffers of the graphics processor
+        printf("\n");
+        return p;
+    }
+    p.metal.assign(p.in.size(), kUnwritten);
     int metal = kOfxStatFailed;
     const double metal_s = render_on_metal(p.in, p.metal, [&](void* src, void* dst, void* queue) {
         set_image(source, src, size);
@@ -450,41 +474,91 @@ Pictures render(Host& host, int frame, const PictureSize& size) {
     return p;
 }
 
-bool same_row(const std::vector<float>& a, const std::vector<float>& b, const PictureSize& size, int y) {
-    const size_t at = (size_t)y * size.stride() * 4;
-    return memcmp(&a[at], &b[at], (size_t)size.w * 4 * sizeof(float)) == 0;
+// The unused end of every row belongs to the host.
+bool padding_untouched(const std::vector<float>& out, const PictureSize& size) {
+    for (int y = 0; y < size.h; ++y)
+        for (int i = 0; i < size.pad * 4; ++i)
+            if (out[size.at(size.w, y) + i] != kUnwritten) return false;
+    return true;
 }
 
-// The picture must equal `under` except for a strip across the top, the same on every path.
-bool check_strip(const char* name, const Pictures& p, const std::vector<float>& under_cpu,
-                 const std::vector<float>& under_metal) {
+// Whether the top `rows` rows of the picture look like a strip (ofx/shell/banner*.cpp): opaque, in
+// the colour of its kind where no text may be, and with white letters where the title and the
+// message belong. Every strip has both.
+bool looks_like_strip(const Pictures& p, int rows, bool warning) {
     const PictureSize& size = p.size;
+    const double em = std::max(6.0, size.h * 0.026), pad = 0.6 * em;  // the title's size, the space above it
+    const float ground[] = {warning ? 0.72f : 0.10f, warning ? 0.09f : 0.12f, warning ? 0.09f : 0.15f};
+    const auto pixel = [&](int x, int row) { return &p.cpu[size.at(x, size.h - 1 - row)]; };  // `row` from the top
+    const auto is_ground = [&](int x, int row) {
+        const float* px = pixel(x, row);
+        for (int c = 0; c < 3; ++c)
+            if (!(std::fabs(px[c] - ground[c]) < 0.005f)) return false;  // the macOS version draws in 8 bits
+        return true;
+    };
+    const auto has_ink = [&](double top, double bottom, double right) {
+        for (int row = (int)std::ceil(top); row < std::min(bottom, (double)rows); ++row)
+            for (int x = 0; x < std::min(right, (double)size.w); ++x) {
+                const float* px = pixel(x, row);
+                if (std::min({px[0], px[1], px[2]}) > 0.9f) return true;
+            }
+        return false;
+    };
+    bool opaque = true, coloured = true;
+    for (int row = 0; row < rows; ++row)
+        for (int x = 0; x < size.w; ++x) {
+            opaque = opaque && pixel(x, row)[3] == 1.0f;
+            if (row == rows - 1 || x < em - 2) coloured = coloured && is_ground(x, row);
+        }
+    // The feet of the title's first letters. In a strip that is upside down nothing is at this height
+    const bool title = has_ink(pad + 0.85 * em, pad + 0.95 * em, 5 * em);
+    const bool message = has_ink(pad + 1.25 * em, rows - pad, size.w);
+    printf("  %s strip: %s, %s, %s, %s\n", warning ? "red" : "dark", opaque ? "opaque" : "NOT OPAQUE",
+           coloured ? "right colour" : "WRONG COLOUR", title ? "title" : "NO TITLE",
+           message ? "message" : "NO MESSAGE");
+    return opaque && coloured && title && message;
+}
+
+// The picture must have a strip across the top, the same on every path. Below the clip info there
+// is the picture `stabilized`, below the red strip (`stabilized` null) the one that was handed over.
+bool check_strip(const char* name, const Pictures& p, const Pictures* stabilized) {
+    const PictureSize& size = p.size;
+    const PictureSize& under_size = stabilized ? stabilized->size : size;  // may lie in memory in another way
+    const std::vector<float>& under_cpu = stabilized ? stabilized->cpu : p.in;
+    const std::vector<float>& under_metal = stabilized ? stabilized->metal : p.in;
     const bool metal = !p.metal.empty();
+    const auto same_row = [&](const std::vector<float>& out, const std::vector<float>& other,
+                              const PictureSize& other_size, int y) {
+        return memcmp(&out[size.at(0, y)], &other[other_size.at(0, y)], (size_t)size.w * 4 * sizeof(float)) == 0;
+    };
     int rows = 0;  // from the top that differ
-    while (rows < size.h && !same_row(p.cpu, under_cpu, size, size.h - 1 - rows)) ++rows;
+    while (rows < size.h && !same_row(p.cpu, under_cpu, under_size, size.h - 1 - rows)) ++rows;
     bool rest = true, same = true;
     for (int y = 0; y < size.h; ++y) {
         if (y < size.h - rows)
-            rest = rest && same_row(p.cpu, under_cpu, size, y) &&
-                   (!metal || same_row(p.metal, under_metal, size, y));
+            rest = rest && same_row(p.cpu, under_cpu, under_size, y) &&
+                   (!metal || same_row(p.metal, under_metal, under_size, y));
         else
             same = same && (!metal || same_row(p.cpu, p.metal, size, y));
     }
-    printf("  strip of %d rows, rest of the picture %s%s\n", rows, rest ? "untouched" : "CHANGED",
-           !metal ? "" : same ? ", Metal = CPU" : ", Metal != CPU");
+    // Passing a picture through with Metal clears the unused end of the rows
+    const bool padding = padding_untouched(p.cpu, size) && (!metal || !stabilized || padding_untouched(p.metal, size));
+    printf("  strip of %d rows, rest of the picture %s%s%s\n", rows, rest ? "untouched" : "CHANGED",
+           !metal ? "" : same ? ", Metal = CPU" : ", Metal != CPU", padding ? "" : "; WROTE INTO THE ROW PADDING");
+    const bool look = looks_like_strip(p, rows, !stabilized);
     if (const char* dir = getenv("HARNESS_BANNER")) {
         if (FILE* f = fopen((std::string(dir) + "/" + name + ".ppm").c_str(), "wb")) {
             fprintf(f, "P6\n%d %d\n255\n", size.w, rows);
             for (int y = size.h - 1; y >= size.h - rows; --y)  // top row first
                 for (int x = 0; x < size.w; ++x)
                     for (int c = 0; c < 3; ++c) {
-                        const float v = p.cpu[((size_t)y * size.stride() + x) * 4 + c];
+                        const float v = p.cpu[size.at(x, y) + c];
                         fputc((int)std::lround(std::clamp(v, 0.0f, 1.0f) * 255), f);
                     }
             fclose(f);
         }
     }
-    return p.ok && rows > 0 && rows <= size.h / 3 + 1 && rest && same;
+    return p.ok && rows > 0 && rows <= size.h / 3 + 1 && rest && same && padding && look;
 }
 
 // Compares the sampled positions with the engine's at every pixel centre.
@@ -508,20 +582,26 @@ bool check_warp(const Pictures& p, const std::vector<float>& exact, int cols, in
             const double ex = expected(x_full, y_full, 0) * size.sx - 0.5;
             const double ey = (full_h - expected(x_full, y_full, 1)) * size.sy - 0.5;
             if (ex < 8 || ey < 8 || ex > size.w - 9 || ey > size.h - 9) continue;  // filter footprint inside the image
-            const size_t at = 4 * ((size_t)y * size.stride() + x);
+            const size_t at = size.at(x, y);
             cpu.add(std::hypot(p.cpu[at] - ex, p.cpu[at + 1] - ey));
             if (metal) metal_vs_cpu.add(std::hypot(p.metal[at] - p.cpu[at], p.metal[at + 1] - p.cpu[at + 1]));
         }
-    bool padding = true;  // the unused end of every row belongs to the host
-    for (int y = 0; y < size.h; ++y)
-        for (int i = size.w * 4; i < size.stride() * 4; ++i) {
-            const size_t at = (size_t)y * size.stride() * 4 + i;
-            padding = padding && p.cpu[at] == 0.0f && (!metal || p.metal[at] == 0.0f);
-        }
+    const bool padding = padding_untouched(p.cpu, size) && (!metal || padding_untouched(p.metal, size));
     printf("  CPU vs engine: mean %.4f px, max %.4f px over %zu pixels", cpu.mean(), cpu.max, cpu.n);
     if (metal) printf("\n  Metal vs CPU:  mean %.5f px, max %.5f px", metal_vs_cpu.mean(), metal_vs_cpu.max);
     printf("%s\n", padding ? "" : "; WROTE INTO THE ROW PADDING");
     return p.ok && cpu.n > 0 && cpu.max < 0.05 && metal_vs_cpu.max < 0.01 && padding;
+}
+
+// Opens the plugin, asks what is in it and closes it again, before anything else is done with it.
+bool look_inside(const fs::path& path) {
+    const Library lib = open_library(path);
+    if (!lib) return false;
+    auto* count = entry_point<int()>(lib, "OfxGetNumberOfPlugins");
+    auto* get = entry_point<OfxPlugin*(int)>(lib, "OfxGetPlugin");
+    bool ok = count && get && count() > 0;
+    for (int i = 0; ok && i < count(); ++i) ok = get(i) != nullptr;
+    return close_library(lib) && ok;
 }
 
 int run(const std::vector<std::string>& args) {
@@ -543,7 +623,10 @@ int run(const std::vector<std::string>& args) {
     propSetString(reinterpret_cast<OfxPropertySetHandle>(&g_host_props), kOfxPropName, 0, "Stabilis harness");
     OfxHost ofx_host{reinterpret_cast<OfxPropertySetHandle>(&g_host_props), fetchSuite};
 
-    const Library lib = open_library(fs::absolute(fs::u8path(args[1])));
+    const fs::path plugin_path = fs::absolute(fs::u8path(args[1]));
+    const bool looked = look_inside(plugin_path);
+    printf("opened, asked for its plugins and closed%s\n", looked ? "" : ": FAILED");
+    const Library lib = open_library(plugin_path);
     if (!lib) return 1;
     auto* count = entry_point<int()>(lib, "OfxGetNumberOfPlugins");
     auto* get = entry_point<OfxPlugin*(int)>(lib, "OfxGetPlugin");
@@ -571,7 +654,8 @@ int run(const std::vector<std::string>& args) {
     const int create = host.call(kOfxActionCreateInstance);
     printf("load %d, describe %d, in context %d, create %d, version %u.%u\n", load, describe, in_context, create,
            host.plugin->pluginVersionMajor, host.plugin->pluginVersionMinor);
-    bool all = load == kOfxStatOK && describe == kOfxStatOK && in_context == kOfxStatOK && create == kOfxStatOK;
+    bool all = looked && load == kOfxStatOK && describe == kOfxStatOK && in_context == kOfxStatOK &&
+               create == kOfxStatOK;
     const auto check = [&all](bool ok) {
         printf("  %s\n", ok ? "ok" : "FAILED");
         all = all && ok;
@@ -604,15 +688,32 @@ int run(const std::vector<std::string>& args) {
         std::error_code ignored;
         fs::remove_all(folder, ignored);
         check(host.call(kOfxActionDestroyInstance) == kOfxStatOK);
+        printf("unload the plugin\n");
+        const int unload = host.call(kOfxActionUnload, nullptr, false);
+        const bool closed = close_library(lib);
+        // A worker thread that is awake would crash in code that is gone. One that sleeps would not
+        // be noticed, so ask the system too
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        const bool stays = in_memory(plugin_path);
+        printf("  status %d, library %s, its code %s\n", unload, closed ? "closed" : "NOT CLOSED",
+               stays ? "stays in memory" : "IS GONE, but the engine's threads still need it");
+        check((unload == kOfxStatOK || unload == kOfxStatReplyDefault) && closed && stays);
         printf("%s%s\n", all ? "PASS" : "FAIL", what);
         return all ? 0 : 1;
     };
 
     if (!clip) {
         printf("the engine refuses the clip: %s\n", refusal.c_str());
+        const char* must = getenv("HARNESS_MUST_STABILIZE");
+        if (must && *must && strcmp(must, "0")) {
+            printf("  HARNESS_MUST_STABILIZE is set: this clip has to be stabilized\n");
+            check(false);
+        }
         const Pictures p = render(host, frame, full);
-        check(check_strip("refused", p, p.in, p.in));
+        check(check_strip("refused", p, nullptr));
         check(host.shows_focal_length(shown, !recorded));
+        printf("padded rows, the top row first in memory\n");
+        check(check_strip("refused-top-first", render(host, frame, {W, H, 1.0, 1.0, 24, true}), nullptr));
         return finish(p, " (refused clip)");
     }
     printf("%s\n", stabilis_describe(clip));
@@ -630,6 +731,8 @@ int run(const std::vector<std::string>& args) {
     check(check_warp(render(host, frame, {1000, 560, 1000.0 / W, 560.0 / H}), exact, cols, W, H));
     printf("padded rows\n");
     check(check_warp(render(host, frame, {W, H, 1.0, 1.0, 24}), exact, cols, W, H));
+    printf("padded rows, the top row first in memory\n");
+    check(check_warp(render(host, frame, {W, H, 1.0, 1.0, 24, true}), exact, cols, W, H));
 
     printf("recorded focal length in the Inspector\n");
     check(host.shows_focal_length(shown, !recorded) && host.changes == 1);  // set once, not for every picture
@@ -639,22 +742,28 @@ int run(const std::vector<std::string>& args) {
 
     printf("clip info on the picture\n");
     host.set("show_info", 1);
-    check(check_strip("info", render(host, frame, full), plain.cpu, plain.metal));
+    check(check_strip("info", render(host, frame, full), &plain));
+    printf("the same with padded rows\n");
+    check(check_strip("info-padded", render(host, frame, {W, H, 1.0, 1.0, 24}), &plain));
+    printf("the same with padded rows, the top row first in memory\n");
+    check(check_strip("info-top-first", render(host, frame, {W, H, 1.0, 1.0, 24, true}), &plain));
     host.set("show_info", 0);
 
     printf("a frame that is not in the file\n");
     Pictures p = render(host, 90000, full);
-    check(check_strip("not-in-file", p, p.in, p.in));
+    check(check_strip("not-in-file", p, nullptr));
     printf("a vertical timeline\n");
     p = render(host, frame, {1080, 1920});
-    check(check_strip("vertical", p, p.in, p.in));
+    check(check_strip("vertical", p, nullptr));
+    printf("the same with padded rows, the top row first in memory\n");
+    check(check_strip("vertical-top-first", render(host, frame, {1080, 1920, 1.0, 1.0, 24, true}), nullptr));
     check(host.shows_focal_length(shown, !recorded));
 
     printf("a file that appears later\n");
     const fs::path late = folder / "late.mp4";
     host.set_file(late);
     p = render(host, frame, full);
-    check(check_strip("missing", p, p.in, p.in));
+    check(check_strip("missing", p, nullptr));
     check(host.shows_focal_length(unread, true));
     check_placed(late, plain);
     stabilis_close(clip);

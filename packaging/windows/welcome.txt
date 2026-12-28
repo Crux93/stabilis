@@ -17,6 +17,6 @@ What will be installed
 Save your work and quit DaVinci Resolve before you continue.
 
 Stabilis is free software under the GNU GPL, version 3 or later, and comes without any warranty. Source code of this version:
-https://github.com/Hocide/stabilis/tree/v@VERSION@
+https://github.com/Hocide/stabilis/tree/@REF@
 
 Stabilis is not affiliated with or endorsed by Sony or Blackmagic Design. Sony is a trademark of Sony Group Corporation. DaVinci Resolve is a trademark of Blackmagic Design.

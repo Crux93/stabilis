@@ -37,6 +37,14 @@ if [[ $commit != unknown && -n "$(git status --porcelain)" ]]; then
     name+="-dirty"
 fi
 name+="-Windows"
+# The texts link to the source at the tag of this version. Until the commit carries that tag, they
+# link to the commit itself and name it
+ref="v$version"
+label="$version"
+if [[ $commit != unknown && -z "$(git tag --points-at HEAD --list "$ref")" ]]; then
+    ref="$(git rev-parse HEAD)"
+    label="$version (commit $commit)"
+fi
 
 # Programs that are usually not on the PATH
 programs="$(cygpath -u "$(printenv 'ProgramFiles(x86)')")"
@@ -60,7 +68,7 @@ mkdir -p "$stage/scripts" "$integration" "$root/dist"
 cmake -S ofx -B "$out/cmake" -A x64 "-DSTABILIS_COMMIT=$commit"
 cmake --build "$out/cmake" --config Release --parallel
 cmake --install "$out/cmake" --config Release --prefix "$stage"
-python packaging/third_party_licenses.py "$(cygpath -m "$root")" "$version" "$cargo" x86_64-pc-windows-msvc \
+python packaging/third_party_licenses.py "$(cygpath -m "$root")" "$ref" "$cargo" x86_64-pc-windows-msvc \
     > "$bundle/Contents/Resources/THIRD_PARTY_LICENSES.txt"
 sysroot="$("${cargo%cargo.exe}rustc.exe" --print sysroot | tr -d '\r')"
 cp "$(cygpath -u "$sysroot")/share/doc/rust/COPYRIGHT-library.html" \
@@ -72,7 +80,7 @@ sed "s|<Version>[^<]*</Version>|<Version>$version</Version>|" \
 sed "s|\"version\": \"[^\"]*\"|\"version\": \"$version\"|" \
     resolve-integration/io.github.hocide.stabilis/package.json > "$integration/package.json"
 for file in welcome.txt conclusion.txt; do
-    sed -e "s/@VERSION@/$version/g" -e $'s/$/\r/' "$here/$file" > "$stage/$file"
+    sed -e "s/@VERSION@/$label/g" -e "s/@REF@/$ref/g" -e $'s/$/\r/' "$here/$file" > "$stage/$file"
 done
 
 # Check what goes into the installer; test/install_test.sh checks what it installs
@@ -91,7 +99,7 @@ for library in $needed; do
         vcruntime* | msvcp* | msvcr* | concrt* | vcomp* | ucrtbase* | api-ms-win-crt-*) fail "the plugin needs $library" ;;
     esac
 done
-if grep -rlF "@VERSION@" "$stage"; then fail "the files above still hold the @VERSION@ placeholder"; fi
+if grep -rlF -e "@VERSION@" -e "@REF@" "$stage"; then fail "the files above still hold a placeholder"; fi
 for folder in "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "$root"; do
     # /c/folder, C:/folder, C:\folder and, as text inside text, C:\\folder
     windows="$(cygpath -w "$folder")"
@@ -115,6 +123,6 @@ echo "the plugin needs $needed"
 echo "kind: NOT signed; Windows warns about a downloaded copy until the user allows it"
 if [[ $commit == *-dirty ]]; then
     echo "test build: contains uncommitted changes, do not publish it"
-elif [[ $commit != unknown && "$(git tag --points-at HEAD)" != *"v$version"* ]]; then
-    echo "note: the installer links to the source at tag v$version; put that tag on commit $commit when you publish it"
+elif [[ $label != "$version" ]]; then
+    echo "note: commit $commit does not have the tag v$version, so the installer names and links to the commit"
 fi

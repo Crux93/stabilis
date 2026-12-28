@@ -24,8 +24,8 @@ body:
     id: version
     attributes:
       label: Stabilis version
-      description: Switch on "Show clip info on the picture" in the Inspector. The strip starts with the version.
-      placeholder: "0.2.1"
+      description: Switch on "Show clip info on the picture" in the Inspector. The strip starts with the version. If the effect does not appear, look at the first page of the installer, or on Linux at the top of README.txt.
+      placeholder: "0.3.0"
     validations:
       required: true
   - type: input
@@ -48,10 +48,10 @@ body:
     validations:
       required: true
   - type: input
-    id: macos
+    id: system
     attributes:
-      label: macOS version and Mac
-      description: "Apple menu > About This Mac."
+      label: Operating system and computer
+      description: "Mac: Apple menu > About This Mac. Windows and Linux: add the processor and the graphics card."
       placeholder: "macOS 27.2, MacBook Pro M3"
     validations:
       required: true
@@ -81,8 +81,11 @@ body:
     attributes:
       label: Log
       description: |
-        In Finder choose Go > Go to Folder and enter `~/Library/Logs/Stabilis`. Drag `stabilis.log` into this field.
-        The log holds the names of your video files, but not their folders. Look through the file before you post it.
+        Drag `stabilis.log` into this field. The log holds the names of your video files and can hold the names of folders. Look through it before you post it. It is in this folder:
+
+        - macOS: in Finder choose Go > Go to Folder and enter `~/Library/Logs/Stabilis`.
+        - Windows: enter `%LOCALAPPDATA%\Stabilis\Logs` in the address bar of the File Explorer.
+        - Linux: `~/.local/share/Stabilis/Logs`
   - type: textarea
     id: more
     attributes:

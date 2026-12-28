@@ -45,8 +45,12 @@ fi
 
 plugins="${DESTDIR:-}/usr/OFX/Plugins"
 bundle="$plugins/Stabilis.ofx.bundle"
+new="$plugins/@Stabilis.new"  # OpenFX programs skip folders with an @ in front
 shared_scripts="${DESTDIR:-}/opt/resolve/Fusion/Scripts/Edit"
 own_scripts="${DESTDIR:-}$home/.local/share/DaVinciResolve/Fusion/Scripts/Edit"
+
+# sudo can have a stricter umask of its own, and Resolve could not open the new folders then
+set_umask='umask 022; exec "$@"'
 
 # change FOLDER COMMAND...: runs the command, with sudo if this user may not write to FOLDER.
 # If FOLDER does not exist yet, the closest one above it counts
@@ -57,7 +61,7 @@ change() {
     if [[ -w $folder ]]; then
         "$@"
     elif command -v sudo > /dev/null; then
-        sudo "$@"
+        sudo sh -c "$set_umask" sh "$@"
     else
         fail "you may not write to $folder. Run this script as root."
     fi
@@ -65,21 +69,38 @@ change() {
 
 # Files in the home folder must belong to the user
 as_user() {
-    if [[ -n $user ]]; then sudo -u "$user" "$@"; else "$@"; fi
+    if [[ -n $user ]]; then sudo -u "$user" sh -c "$set_umask" sh "$@"; else "$@"; fi
 }
 
 there() { [[ -e $1 || -L $1 ]]; }
 
-if command -v pgrep > /dev/null && pgrep -x resolve > /dev/null; then
-    fail "DaVinci Resolve is running. Save your work, quit Resolve and run this script again."
+# The name of the process is not enough: Resolve is said to call its main thread "GUI Thread", and
+# that is the name pgrep -x sees. In the command line only the program counts, not what it is given
+running="$({ pgrep -x resolve || pgrep -f '^([^ ]*/)?resolve( |$)'; } 2> /dev/null || true)"
+if [[ -n $running ]]; then
+    fail "DaVinci Resolve is running (process ${running//$'\n'/, }). Save your work, quit Resolve and run" \
+        "this script again. If its window is closed already, wait a moment or end that process."
 fi
 
-# The scripts are taken from both places: Resolve may have come to /opt/resolve since the last time
 found=0
+if there "$new"; then  # from an installation that was cut off
+    change "$plugins" rm -rf "$new"
+    found=1
+fi
+# The new bundle is copied before the old one goes: whatever stops the copy, Resolve finds a whole one
+if [[ $action == install ]]; then
+    trap 'if there "$new"; then change "$plugins" rm -rf "$new"; fi' EXIT
+    change "$plugins" mkdir -p "$plugins"
+    change "$plugins" cp -R "$here/Stabilis.ofx.bundle" "$new"
+    change "$plugins" chmod -R u=rwX,go=rX "$new"
+fi
 if there "$bundle"; then
     change "$plugins" rm -rf "$bundle"
     found=1
 fi
+if [[ $action == install ]]; then change "$plugins" mv "$new" "$bundle"; fi
+
+# The scripts are taken from both places: Resolve may have come to /opt/resolve since the last time
 for file in "$here/scripts/"*.py; do
     name="$(basename "$file")"
     if there "$shared_scripts/$name"; then
@@ -101,9 +122,6 @@ if [[ $action == uninstall ]]; then
     exit 0
 fi
 
-change "$plugins" mkdir -p "$plugins"
-change "$plugins" cp -R "$here/Stabilis.ofx.bundle" "$plugins/"
-change "$plugins" chmod -R u=rwX,go=rX "$bundle"
 if [[ -d $shared_scripts ]]; then
     scripts="$shared_scripts"
     for file in "$here/scripts/"*.py; do
@@ -125,4 +143,5 @@ Stabilis onto a clip. The scripts are in Workspace > Scripts and need Resolve St
 
 This is a test version: nobody has tried it in DaVinci Resolve on Linux yet.
 Please tell us how it works: https://github.com/Hocide/stabilis/issues
+README.txt says what to do if it does not work.
 TEXT

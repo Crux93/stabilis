@@ -95,7 +95,7 @@ done
 lipo -create -output "$bundle/Contents/MacOS/Stabilis.ofx" "${slices[@]}"
 fill_in "$root/ofx/shell/Info.plist" "$bundle/Contents/Info.plist"
 cp "$root/ofx/shell/icon/"* "$root/LICENSE" "$bundle/Contents/Resources/"
-python3 "$root/packaging/third_party_licenses.py" "$root" "$version" "$cargo" aarch64-apple-darwin x86_64-apple-darwin \
+python3 "$root/packaging/third_party_licenses.py" "$root" "v$version" "$cargo" aarch64-apple-darwin x86_64-apple-darwin \
     > "$bundle/Contents/Resources/THIRD_PARTY_LICENSES.txt"
 cp "$("$(dirname "$cargo")/rustc" --print sysroot)/share/doc/rust/COPYRIGHT-library.html" \
     "$bundle/Contents/Resources/RUST_LIBRARY_LICENSES.html"
