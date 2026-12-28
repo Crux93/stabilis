@@ -2,16 +2,26 @@
 
 ## 0.3.0
 
+**The crop fits the part you use, without any setup**
+
+- Stabilis now sees which part of a clip is on the timeline and chooses the crop for it. Until now this needed the Stabilis window or a script; without them the crop was chosen for the whole file. For handheld shots the crop is about 7% smaller on average (calculated for pieces of five seconds from 82 recordings).
+- **This changes projects made with 0.2** in which you did not use the Stabilis window or script: many clips show more of the picture, and if a handheld shot is cut into pieces, the size of the picture can change at the cuts. Finish such a project before you update, or use the new switch.
+- New switch: **Same zoom for the whole file**. All pieces of a shot that have it get the same crop, as in 0.2. In Resolve Studio the Stabilis window does the same with less crop.
+- After trimming, delete the render cache if you use it. Resolve keeps the old frames.
+- If the speed changes during a clip, the crop is still chosen for the whole file.
+- This was tested in Resolve Studio on a Mac, not in the free edition.
+
 **Test versions for Windows and Linux**
 
 - Stabilis now also comes for Windows 10 and 11 and for Linux. These versions were built and tested without Resolve, and nobody has tried them in Resolve yet. Use a copy of your project, and [tell us how it goes](https://github.com/Hocide/stabilis/issues/new?template=test-report.yml), good or bad.
 - They work on the processor, not on the graphics card. 4K will probably play slower than real time. [The guide](https://github.com/Hocide/stabilis/blob/main/docs/guide.md#slow-playback-on-windows-and-linux) says what helps.
-- Linux needs Resolve Studio. The Stabilis window does not exist there; the script "Stabilis - Update Ranges" does its job.
+- Linux needs Resolve Studio. The Stabilis window does not exist there; the script "Stabilis - Update Ranges" does the same.
 - The installer for Windows is not signed, so Windows asks you to allow it. Smart App Control in Windows 11 can block it.
 
-**macOS**
+**Smaller changes**
 
-- The effect works as before.
+- On a freeze frame, the red strip now says why it does not work.
+- A cut or trim in a very long recording is ready faster.
 
 ## 0.2.1
 

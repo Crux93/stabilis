@@ -791,44 +791,68 @@ int run(const std::vector<std::string>& args) {
     check(host.shows_focal_length(unread, true));
     check_placed(late, plain);
 
-    // Only ten frames of the clip are on the timeline. The picture must be the one for the frames
-    // that the engine then chooses the crop for: these and half a second around them. The frame
-    // must be far enough from both ends of the file for all cases
+    // Only ten frames of the clip are on the timeline. The picture must be the one for the crop that
+    // the engine then chooses: for these frames and half a second around them, or for the whole file
+    // if that needs hardly more zoom. The frame must be far enough from the ends of the file for all
+    // cases, and not in its middle, where nothing tells which way a clip plays
     host.set_file(clip_path);
     const int file_frames = stabilis_frame_count(clip);
     const int first = frame - 4, last = frame + 5, margin = (int)std::lround(stabilis_fps(clip) / 2);
+    const double n = file_frames;
+    const auto planned = [&](int from, int to) {
+        StabilisParams set = params;
+        set.first_frame = from;
+        set.last_frame = to;
+        return stabilis_open(args[2].c_str(), &set, nullptr);
+    };
+    const StabilisClip* whole_crop = planned(0, -1);
+    const StabilisClip* part_crop = planned(std::max(first - margin, 0), last + margin);
+    const bool same = stabilis_zoom(whole_crop) <= stabilis_zoom(part_crop) * 1.01;
+    printf("crop for a part: zoom %.4f for %d frames, %.4f for all %d%s\n", stabilis_zoom(part_crop),
+           stabilis_analysis_frames(part_crop), stabilis_zoom(whole_crop), file_frames,
+           same ? " (used for the part too)" : "");
+    enum class Crop { part, whole };
+    // `start`…`end`: the source range. `from`…`to`: the used part. All in the time of the render calls
     const auto part = [&](const char* name, const Moment& moment, double start, double end, double from, double to,
-                          bool known) {
+                          Crop crop, int offset = 0) {
         printf("%s\n", name);
         const double range[2] = {start, end}, bounds[2] = {from, to};
         propSetDoubleN(
             reinterpret_cast<OfxPropertySetHandle>(&host.effect.clips[kOfxImageEffectSimpleSourceClipName].props),
             kOfxImageEffectPropFrameRange, 2, range);
         g_bounds = bounds;
-        StabilisParams set = params;
-        if (known) {
-            set.first_frame = std::max(first - margin, 0);
-            set.last_frame = last + margin;
-        }
-        const StabilisClip* expected = stabilis_open(args[2].c_str(), &set, nullptr);
+        const StabilisClip* expected = crop == Crop::part && !same ? part_crop : whole_crop;
         std::vector<float> map(exact.size());
-        stabilis_map(expected, moment.frame, 1, map.data(), map.size());
-        printf("  zoom %.4f for %d of %d frames\n", stabilis_zoom(expected), stabilis_analysis_frames(expected),
-               file_frames);
-        stabilis_close(expected);
+        stabilis_map(expected, moment.frame + offset, 1, map.data(), map.size());
+        host.set("frame_offset", offset);
         check(check_warp(render(host, moment, full), map, cols, W, H));
+        host.set("frame_offset", 0);
         g_bounds = nullptr;
     };
-    if (first >= 2 && last + 2 < file_frames) {
-        const double n = file_frames;
-        part("a part of the clip", frame, 0, n - 1, first, last, true);
-        part("the same at half speed", {frame, 2.0 * frame}, 0, 2 * n - 1, 2.0 * first, 2.0 * last, true);
-        part("backwards", {frame, n - 1 - frame}, 0, n - 1, n - 1 - last, n - 1 - first, true);
-        part("on the Fusion page", {frame, (double)(frame - first), true}, -first, n - first, 0, last - first, true);
-        part("the speed changes during the clip", {frame, frame + 20.0}, 0, n - 1, first, last + 20.0, false);
+    const int later = last + margin + 10;
+    if (first >= 2 && later < file_frames && std::abs(2 * frame + 1 - file_frames) > 20) {
+        part("a part of the clip", frame, 0, n - 1, first, last, Crop::part);
+        host.set("whole_file", 1);
+        part("the same with one zoom for the whole file", frame, 0, n - 1, first, last, Crop::whole);
+        host.set("whole_file", 0);
+        part("the same with a small frame offset", frame, 0, n - 1, first, last, Crop::part, 12);
+        part("the same with a large one", frame, 0, n - 1, first, last, Crop::whole, 13);
+        part("at half speed", {frame, 2.0 * frame}, 0, 2 * n - 1, 2.0 * first, 2.0 * last, Crop::part);
+        part("backwards", {frame, n - 1 - frame}, 0, n - 1, n - 1 - last, n - 1 - first, Crop::part);
+        part("on the Fusion page", {frame, (double)(frame - first), true}, -first, n - first, 0, last - first,
+             Crop::part);
+        part("the speed changes during the clip", {frame, frame + 20.0}, 0, n - 1, first, last + 20.0, Crop::whole);
+        // The first frame fits a constant speed, a later one does not: the crop stays until a pause
+        part("the speed changes later", frame, 0, n - 1, first, last, Crop::part);
+        part("a frame of the changed speed", {later, (double)last}, 0, n - 1, first, last, Crop::part);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2200));
+        part("the same after a pause", {later, (double)last}, 0, n - 1, first, last, Crop::whole);
+        part("the first frame again", frame, 0, n - 1, first, last, Crop::whole);
     } else {
-        printf("too close to an end of the file for the parts of the clip\n");
+        printf("no parts: the frame is too close to an end or to the middle of the file\n");
     }
+    stabilis_close(part_crop);
+    stabilis_close(whole_crop);
     propReset(reinterpret_cast<OfxPropertySetHandle>(&host.effect.clips[kOfxImageEffectSimpleSourceClipName].props),
               kOfxImageEffectPropFrameRange);
     stabilis_close(clip);

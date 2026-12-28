@@ -4,7 +4,7 @@ This page is for the technically curious. You do not need it to use the plugin; 
 
 Many Sony cameras write a second track next to the picture: how the camera turned, where the sensor was, which part of it was read, and what the lens looked like, for every frame. Stabilis reads that track, works out where the camera was pointing, plans a smoother movement, and resamples every frame as if the camera had moved that way. It does not analyse the picture.
 
-Contents: [what the camera records](#what-the-camera-records), [the camera model](#the-camera-model), [the smoothed path](#the-smoothed-path), [the crop](#the-crop), [SteadyShot modes](#steadyshot-modes), [timeline ranges](#timeline-ranges), [resampling](#resampling), [measured accuracy](#measured-accuracy), [limits](#limits), [credits](#credits).
+Contents: [what the camera records](#what-the-camera-records), [the camera model](#the-camera-model), [the smoothed path](#the-smoothed-path), [the crop](#the-crop), [SteadyShot modes](#steadyshot-modes), [the used part of the clip](#the-used-part-of-the-clip), [resampling](#resampling), [measured accuracy](#measured-accuracy), [limits](#limits), [credits](#credits).
 
 ## What the camera records
 
@@ -81,7 +81,7 @@ How much crop a clip needs depends on how the camera moved. We calculated it for
 
 At the limit, smoothing is reduced on part of the recording. For the Dynamic Active clips the median was 15% of the frames.
 
-A whole recording can include the moments when the camera is picked up and put down. The part you use on the timeline may need less: 1.05 instead of 1.15 for 300 frames of one Dynamic Active clip. See [timeline ranges](#timeline-ranges).
+A whole recording can include the moments when the camera is picked up and put down. The part you use on the timeline may need less: 1.05 instead of 1.15 for 300 frames of one Dynamic Active clip. See [the used part of the clip](#the-used-part-of-the-clip).
 
 The code is in `crates/core/src/path.rs`.
 
@@ -102,21 +102,24 @@ In Off, Standard and Active, Stabilis stabilizes movement of every speed.
 
 So in this mode the correction of pitch and yaw fades out as the movement gets faster. The limit is set at 4 Hz, but it is not a hard edge: at 25p Stabilis applies 87% of the correction at 2.5 Hz, 71% at 4 Hz, 35% at 7 Hz and 9% at 11 Hz. The rest of the movement stays as the camera recorded it. Roll is always stabilized fully, because there the data matches the picture much better.
 
-## Timeline ranges
+## The used part of the clip
 
-An editor often uses a few seconds of a long recording. The crop should fit those seconds, not the moment when the record button was pressed. But on the Edit and Color pages Resolve does not tell an effect which part of the file is on the timeline ([resolve-semantics.md](resolve-semantics.md)).
+An editor often uses a few seconds of a long recording. The crop should fit those seconds, not the moment when the record button was pressed. Resolve tells an effect in every render call which part of the clip is on the timeline, in the time of the timeline. The engine turns it into file frames, also at another speed or backwards ([resolve-semantics.md](resolve-semantics.md#from-ofx-time-to-file-frames)), widens it by half a second for transitions and small trims, and chooses the crop for it. When the speed changes during the clip, the frames cannot be worked out, and the crop is chosen for the whole recording.
 
-In Resolve Studio, the Stabilis window under Workspace → Workflow Integrations or the script "Stabilis - Update Ranges" writes this down in `~/Library/Application Support/Stabilis/ranges.json`:
+An effect only knows its own clip. If a shot is cut into pieces, each gets a crop of its own. We calculated what that means for 82 handheld recordings, cut into pieces of five seconds (December 2026): the crop of a piece is 7% smaller on average than the one for the whole recording. At 53% of the cuts the zoom changes by more than 1%, at 30% by more than 5%. In calm recordings nothing is gained, so if the whole recording needs at most 1% more zoom than the piece, its crop is taken, and the cuts stay invisible.
+
+"Same zoom for the whole file" always takes the crop of the whole recording. For one crop that fits all pieces together, the Stabilis window under Workspace → Workflow Integrations or the script "Stabilis - Update Ranges" (both need Resolve Studio) writes down all pieces in `~/Library/Application Support/Stabilis/ranges.json`:
 
 ```json
 {"version": 1, "files": {"/path/C0001.MP4": {"ranges": [[300, 599], [700, 820]]}}}
 ```
 
-The numbers are the first and last file frame of every piece. The real file has a few more fields, which the engine ignores. The engine widens each piece by half a second for transitions and small trims, and then chooses one crop for all pieces of a file, so the parts of one shot match each other. The pieces come from all timelines that used the file in the last 90 days, without those that use more than three quarters of it.
+The numbers are the first and last file frame of every piece. The real file has a few more fields, which the engine ignores. The engine then chooses one crop for all pieces of a file. If the part that Resolve names is not among them, because the clip was trimmed since, it is added. The pieces come from all timelines that used the file in the last 90 days, without those that use more than three quarters of it.
 
 - **A frame outside the ranges** changes neither the crop nor the smoothing of the used parts. Away from them, stabilization is made weaker where the crop requires it. Right next to a used part, a frame that does not fit has its edge pixels repeated.
 - **A changed file** is taken over only when nothing has been rendered for about two seconds, so that the crop does not change during playback or in the middle of a render.
-- **Without the file,** as in the free edition of Resolve, the crop is chosen for the whole recording. You can also set the range by hand with "First frame used" and "Last frame used".
+- **The crop does not change while a clip plays.** It can happen that the first frames look like a constant speed and a later one shows that the speed changes. The first crop then stays until a pause; frames that it was not made for are stabilized less, so that no empty edges appear.
+- **Frames set by hand** with "First frame used" and "Last frame used" replace all of this.
 
 The script "Stabilis - Stabilize Selected" (Resolve Studio) works without this file. It puts Stabilis into a Fusion composition on the selected clips and links those two parameters to the clip's in and out points.
 

@@ -27,11 +27,12 @@ Install or update
   3. Start DaVinci Resolve. On the Edit page open Effects > Open FX > Filters
      and drag Stabilis onto a clip.
 
-There are also two scripts in Workspace > Scripts, on the Edit page. After
-editing, run "Stabilis - Update Ranges": it tells the effect which parts of each
-clip are on the timeline, so that the crop is chosen for those parts only. The
-Stabilis window of the Mac version does not exist here, because DaVinci Resolve
-has no workflow integrations on Linux.
+If you cut one shot into several pieces, every piece gets the crop it needs. If
+the picture then changes its size at a cut, switch on "Same zoom for the whole
+file" for every piece. Or run the script "Stabilis - Update Ranges" after
+editing (Workspace > Scripts, on the Edit page): it also gives all pieces the
+same crop, and a smaller one. The Stabilis window of the Mac version does not
+exist here, because DaVinci Resolve has no workflow integrations on Linux.
 
 Remove
   Quit DaVinci Resolve and run

@@ -16,7 +16,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Once, OnceLock, PoisonError};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use stabilis_core::CameraModel;
-use stabilis_core::path::{PathParams, Plan, plan};
+use stabilis_core::path::{PathParams, Paths, Plan, plan_with};
 use stabilis_core::warp::{Grid, source_map};
 use stabilis_sony::{
     FreeMemory, ReadError, SonyClip, SonyModel, SonyOptions, free_memory, read_clip, summarize,
@@ -24,7 +24,7 @@ use stabilis_sony::{
 
 use info::{ClipInfo, Source};
 use memo::Memo;
-use used::{Findings, StabilisUse};
+use used::{File, Findings, StabilisUse};
 
 mod info;
 mod memo;
@@ -170,6 +170,8 @@ struct Analysis {
     fps: Option<f64>,
     keep_above_hz: Option<f64>,
     info: ClipInfo,
+    /// By smoothing and frame rate.
+    paths: Memo<[u64; 2], Paths, Error>,
 }
 
 /// A clip with its camera model and stabilized path. Immutable once built.
@@ -374,6 +376,7 @@ fn analyse(file: &FileId, params: &StabilisParams) -> Result<Analysis, Error> {
         fps: summary.fps,
         keep_above_hz: summary.mode.keep_above_hz(),
         info: ClipInfo::new(&summary, opts.focal_length_mm),
+        paths: Memo::new(2),
     })
 }
 
@@ -411,32 +414,68 @@ fn open(
         .filter(|f| f.is_finite() && *f > 0.0)
         .or(Some(params.fps).filter(|&f| f > 0.0))
         .ok_or("The frame rate of this clip is unknown.")?;
-    let count = analysis.model.frame_count();
-    let margin = (fps * 0.5).round() as usize;
+    let shown = File {
+        count: analysis.model.frame_count(),
+        fps,
+        margin: (fps * 0.5).round() as usize,
+    };
     let on_timeline = used
         .filter(|_| automatic)
-        .and_then(|used| USED.used_frames(&analysis_key.0, used, count, margin));
-    let (frames, source) = analysis_ranges(&params, count, margin, &recorded, on_timeline);
-    let key = (
-        analysis_key,
-        [params.smoothing_s, params.max_zoom, params.fps].map(f64::to_bits),
-        frames,
-        source,
-    );
-    plans().get(&key, || {
+        .and_then(|used| USED.used_frames(&analysis_key.0, used, &shown, params.fps));
+    let planned = |(frames, source): (Vec<Range<usize>>, Source)| {
+        let key = (
+            analysis_key.clone(),
+            [params.smoothing_s, params.max_zoom, params.fps].map(f64::to_bits),
+            frames,
+            source,
+        );
+        plans().get(&key, || {
+            StabilisClip::plan(&params, &analysis, fps, &key.2, source)
+        })
+    };
+    let (frames, source) =
+        analysis_ranges(&params, shown.count, shown.margin, &recorded, on_timeline);
+    let clip = planned((frames, source))?;
+    if source == Source::Clip {
+        // Pieces of one shot get the same picture if that costs next to nothing, as on a tripod
+        let whole = planned((whole_file(shown.count), Source::Calm))?;
+        if whole.plan.zoom <= clip.plan.zoom * SAME_ZOOM {
+            return Ok(whole);
+        }
+    }
+    Ok(clip)
+}
+
+/// A crop for the whole file is taken if its zoom is at most this much larger than the one for
+/// the used part.
+const SAME_ZOOM: f64 = 1.01;
+
+impl StabilisClip {
+    fn plan(
+        params: &StabilisParams,
+        analysis: &Arc<Analysis>,
+        fps: f64,
+        frames: &[Range<usize>],
+        source: Source,
+    ) -> Result<Self, Error> {
         let path_params = PathParams {
             sigma_s: params.smoothing_s,
             max_zoom: params.max_zoom,
             fps,
             keep_above_hz: analysis.keep_above_hz,
         };
-        let frames = key.2.clone();
-        let plan = plan(&analysis.model, &path_params, &frames);
-        Ok(StabilisClip {
+        let paths = analysis
+            .paths
+            .get(&[params.smoothing_s, fps].map(f64::to_bits), || {
+                Ok(Paths::new(&analysis.model, &path_params))
+            })?;
+        let plan = plan_with(&analysis.model, &paths, &path_params, frames);
+        let count = analysis.model.frame_count();
+        Ok(Self {
             description: c_string(&analysis.info.describe(
                 &plan,
                 &path_params,
-                &frames,
+                frames,
                 count,
                 source,
             )),
@@ -445,9 +484,14 @@ fn open(
             fps,
             width: params.video_width as usize,
             height: params.video_height as usize,
-            ranges: frames,
+            ranges: frames.to_vec(),
         })
-    })
+    }
+}
+
+/// All frames of a file with `n` frames, as one range.
+fn whole_file(n: usize) -> Vec<Range<usize>> {
+    std::iter::once(0..n).collect()
 }
 
 /// Frames the crop is chosen for: the requested range clamped to the file,
@@ -466,7 +510,7 @@ fn analysis_range(params: &StabilisParams, n: usize) -> Range<usize> {
 ///   same crop;
 /// - with `used`, the part of this clip that is on the timeline according to the host, if the
 ///   ranges file does not have it (it was not written since the clip was trimmed, or does not see
-///   the clip) or has nothing about this file;
+///   the clip) or has nothing about this file. Then every piece has a crop of its own;
 /// - the whole file if neither is known.
 ///
 /// Both are widened by `margin` frames for transitions and small trims.
@@ -498,8 +542,7 @@ fn analysis_ranges(
         None => on_timelines,
     };
     if frames.is_empty() {
-        let whole = 0..n;
-        (vec![whole], Source::WholeFile)
+        (whole_file(n), Source::WholeFile)
     } else {
         (frames, source)
     }
@@ -552,8 +595,10 @@ pub unsafe extern "C" fn stabilis_open(
 }
 
 /// Whether the crop of a clip that was opened with `used` still fits what the host says in another
-/// render call. If not (0), open the clip again with it: the frame is used, but the crop was not
-/// chosen for it. This happens when the first frame could not tell how the clip plays.
+/// render call. If not (0), the frame is used, but the crop was not chosen for it: the speed changes
+/// during the clip, and the first frame did not show it. Open the clip again with this call, but not
+/// before a pause between renders, because the crop changes then. Until then the picture stays
+/// free of empty edges and is only a little less steady.
 ///
 /// # Safety
 /// `clip` must be a live handle and `used` a valid pointer.

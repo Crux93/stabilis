@@ -43,7 +43,7 @@ wait $! || true
 echo "== first installation, without Resolve"
 "$package/install.sh"
 check "$own" "$(id -un)"
-HARNESS_MUST_STABILIZE=1 "$harness" "$bundle/Contents/Linux-x86-64/Stabilis.ofx" "$clip" 50
+HARNESS_MUST_STABILIZE=1 "$harness" "$bundle/Contents/Linux-x86-64/Stabilis.ofx" "$clip" 30
 
 echo "== installation over it, with Resolve's folder in /opt"
 as_root mkdir -p "$shared"

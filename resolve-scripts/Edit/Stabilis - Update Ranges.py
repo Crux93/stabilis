@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Stabilis: save which parts of each file are on the current timeline.
 
-On the Edit and Color pages Resolve does not tell an effect the clip's in and
-out points. This script records them in the file ranges.json (see ranges_path), and
-the Stabilis effect then chooses its crop for those parts only, so a shaky start
-of the recording that is not on the timeline does not enlarge the crop.
+The Stabilis effect sees one clip at a time and chooses its crop for the part of
+it that is on the timeline. If a shot was cut into pieces, their crops can differ.
+This script records all pieces in the file ranges.json (see ranges_path), and the
+effect then gives them the same crop.
 
 On macOS and Windows the Stabilis window (Workspace > Workflow Integrations >
 Stabilis) keeps this file up to date by itself. Run this script after editing
@@ -276,7 +276,7 @@ def run(resolve, ranges_file=ranges_path()):
     if nested:
         what = ("1 clip is a compound clip, a multicam clip or a nested timeline." if nested == 1
                 else f"{nested} clips are compound clips, multicam clips or nested timelines.")
-        summary.append(f"{what} Stabilis does not look inside: there the crop is usually chosen for the whole file.")
+        summary.append(f"{what} Stabilis does not look inside: there every clip gets a crop of its own.")
     if damaged:
         summary.append("The old ranges file was damaged. It was kept as ranges.bad.json and a new one was started.")
     lines = []

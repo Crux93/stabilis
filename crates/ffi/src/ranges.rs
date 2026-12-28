@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The timeline ranges file: which parts of each source file are on the timeline.
 //!
-//! On the Edit and Color pages Resolve does not tell an effect the clip's in
-//! and out points. The Stabilis workflow integration (or the "Update Ranges"
-//! script) writes them to `~/Library/Application Support/Stabilis/ranges.json`
+//! In a render call Resolve names only the used part of that one clip (see
+//! `used`). The Stabilis workflow integration (or the "Update Ranges" script)
+//! writes the parts of all clips to `~/Library/Application Support/Stabilis/ranges.json`
 //! (macOS; for the other systems see [`file`]):
 //!
 //! ```json
@@ -11,7 +11,7 @@
 //! ```
 //!
 //! Ranges are inclusive file frames, one per timeline piece of that file. The
-//! crop is then chosen for those parts only.
+//! crop is then chosen for all of them, so that the pieces of one shot match.
 //!
 //! A new version of the file is taken over only after a pause without renders,
 //! so that a crop never changes during playback or in the middle of a render.

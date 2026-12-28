@@ -25,14 +25,14 @@ Many Sony cameras record how they moved: the gyro, the position of the sensor, t
 - **Steadies shake and roll** with one setting that matters: Smoothing.
 - **Corrects rolling shutter** along the way, because it knows when each row of the picture was read.
 - **Keeps one crop for the whole clip.** The picture does not zoom in and out while it plays. You set the largest crop you accept. Where that is not enough, smoothing is reduced for that moment only.
-- **Crops for the part you use.** In Resolve Studio it looks at which parts of a file are on the timeline, so a bump before the first cut does not cost you picture.
+- **Crops for the part you use.** It looks at which part of a clip is on the timeline, so a bump before the first cut does not cost you picture.
 - **Works on the Edit, Color and Fusion pages.** On the Mac it runs on the GPU, on Windows and Linux on the processor (CPU).
 - **Tells you when it cannot work.** A red strip on the picture says why, instead of a clip that quietly stays shaky.
 - **Stays on your computer.** Stabilis does not connect to the internet.
 
 ## What you need
 
-- DaVinci Resolve **21.1 or newer** from the [Blackmagic Design website](https://www.blackmagicdesign.com/products/davinciresolve). Stabilis was tested in Resolve **Studio**. The free edition should run the effect, but not the add-ons that find the used parts of a clip, and it is untested. The Mac App Store edition is untested too.
+- DaVinci Resolve **21.1 or newer** from the [Blackmagic Design website](https://www.blackmagicdesign.com/products/davinciresolve). Stabilis was tested in Resolve **Studio**. The free edition should run the effect, but not the Stabilis window and the scripts, and it is untested. The Mac App Store edition is untested too.
 - One of these systems:
   - **macOS** 15 or newer on a Mac with Apple silicon, because Resolve 21.1 needs it. On Intel Macs only the automatic tests have run; nobody has tried it in Resolve there.
   - **Windows** 10 or 11, 64-bit. Test version.
@@ -80,9 +80,10 @@ These versions are new. GitHub's machines build and test them without Resolve: a
 
 ## Use
 
-1. **Resolve Studio only:** choose **Workspace > Workflow Integrations > Stabilis**, once after every start of Resolve. You can close its window; it keeps working. On Linux run **Workspace > Scripts > Stabilis - Update Ranges** on the Edit page instead, after editing.
-2. On the **Edit** page open **Effects > Open FX > Filters** and drag **Stabilis** onto a clip. On the Color page, add it as a node.
-3. Play the clip. If you want it steadier, raise **Smoothing** in the Inspector.
+1. On the **Edit** page open **Effects > Open FX > Filters** and drag **Stabilis** onto a clip. On the Color page, add it as a node.
+2. Play the clip. If you want it steadier, raise **Smoothing** in the Inspector.
+
+**Did you cut one shot into several pieces?** Every piece gets the crop it needs. In a handheld shot the size of the picture can then change at a cut. If you see that, switch on **Same zoom for the whole file** in the Inspector for every piece. Resolve Studio has [a way with less crop](docs/guide.md#the-same-crop-for-all-pieces-of-a-shot).
 
 Three rules keep the result right:
 
@@ -94,6 +95,7 @@ Three rules keep the result right:
 |---|---|---|
 | Smoothing (s) | How long the movement is averaged over. Higher is steadier and may need more crop | 0.5 |
 | Max zoom | The largest crop you accept: 1.3 means 30% | 1.3 |
+| Same zoom for the whole file | For a shot that you cut into pieces: all pieces get the same crop | off |
 | Focal length | Not a setting: shows the focal length read from the file, for example 35 mm, or 20–25 mm if you zoomed | |
 | Lens focal length (mm) | Only for lenses that do not report it, such as manual lenses. It has no effect when the file has the focal length, and is then hidden on the Edit page | 0 |
 | Show clip info on the picture | Shows camera, lens, SteadyShot mode and the chosen zoom | off |

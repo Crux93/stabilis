@@ -97,7 +97,7 @@ At render Resolve passed no value for the sequential and interactive render stat
 **What Stabilis does with this**
 
 - The usual way to use Stabilis is as an effect on the clip on the Edit page. A punch-in belongs on an Adjustment Clip above the clip, because that is applied after the effect.
-- A workflow integration or a menu script (both need Resolve Studio) writes down which file frames are on the timeline, and the engine chooses the crop for those frames. Without them the crop is chosen for the whole file, unless the user enters the range by hand. The Fusion page with the script is the other way to get a crop for just the part that is used.
+- The engine chooses the crop for the part of the clip that the timeline suite names. An effect sees only its own clip, so a workflow integration or a menu script (both need Resolve Studio) can write down all parts of a file that are on the timeline; then all of them get the same crop.
 
 ### SrcFrame is not always a file frame
 
@@ -112,7 +112,9 @@ The log of the Stabilis plugin (not of the probe) shows five effect instances fo
 
 At 25 fps, frame 90000 is timecode 01:00:00:00, the usual start of a timeline. So Resolve passed **the timeline frame** together with the path of a media file.
 
-The log does not say what kind of timeline item the effect was on. An Adjustment Clip would fit, because its length is not limited by a file, but this has not been confirmed.
+**It is a freeze frame.** On 28 December 2026 we set the speed of a clip with the effect to 0% in Resolve Studio 21.2.2, and got exactly these values: `SrcFrame` 90000 and up, and a source range of about 1.5 million frames. Nothing that Resolve passes says which frame of the file stands still. Whether other items behave the same, such as Adjustment Clips, has not been measured.
+
+A freeze frame can still be stabilized from the inside: make a compound clip of the stabilized clip first, and freeze that. The clip inside is then rendered as usual, with its file frame in `SrcFrame`.
 
 **This matters for a plugin that looks things up by frame number.** Checking only whether the frame is past the end of the file is not enough: on a timeline that starts at 00:00:00:00, or with a long file, a timeline frame can be a valid but wrong file frame. In all five instances the reported length gave it away: if the Source clip's range is far longer than the file, do not trust `SrcFrame`. Stabilis then leaves the picture as it is and shows its red strip. It does the same when `SrcFrame` is before the start of the file or more than about a second past its end.
 
@@ -138,9 +140,34 @@ Measured in Resolve Studio 21.2.2 on macOS with the probe, at 25 fps: `getTimeBo
 - The Color page gave the same results for eight clips (trimmed, 50p, 23.976p, start timecode, HD, 50% speed).
 - On the Deliver page three timelines were rendered in full, and every one of 1321 render calls had the range of its clip. One call was a frame past the end: OFX time 153 with the range 50–152, on the 23.976p clip.
 - `getTime` fails on Edit and Color (status 5) and gives 0 on the Fusion page.
-- Not measured: a speed that changes within the clip, a freeze frame, multicam clips, Adjustment Clips, the free edition. For Windows, the authors of another plugin report the same behaviour; for Linux nobody has.
+- Trimming a clip makes Resolve render the shown frame again at once, with the new range.
+- With the render cache switched on, only frames that were not cached before are rendered again after a trim. When a clip was made 40 frames longer, Resolve rendered about 20 new frames. An effect whose picture depends on the used part then has old and new frames side by side in the cache.
+- On the Fusion page the range stays that of the clip when the render range of the composition is changed.
+- An effect on a multicam clip gets an empty `SrcFilePath`, like one on a compound clip.
 
-Stabilis does not use this yet.
+### From OFX time to file frames
+
+On the Edit and Color pages, the frame range of the Source clip (`kOfxImageEffectPropFrameRange`) is **the whole file at the speed of the clip**, in OFX time:
+
+| Clip, on a timeline with 25 fps | Frames of the file | Source range |
+|---|---|---|
+| 25p | 500 | 0–499 |
+| 50p | 1000 | 0–499 |
+| 23.976p | 480 | 0–499 |
+| 25p at 200%, 50%, −100% | 500 | 0–249, 0–999, 0–499 |
+| 50p at 200%, 50%, −100% | 1000 | 0–249, 0–999, 0–499 |
+| 23.976p at 150% | 480 | 0–332 |
+| 25p at 133.3% | 500 | 0–374 |
+| 50p with the clip attribute "25 fps" | 1000 | 0–999 |
+| 25p with the clip attribute "24 fps" | 500 | 0–519 |
+
+So with `k` = frames of the file / length of the range, the file frame at time `t` is about `(t − start) · k`. For a clip that plays backwards it is `(end − t) · k`. In 2624 render calls at constant speed, this was never more than 2.4 file frames away from `SrcFrame`. The time can be one step past the end of the used part.
+
+**When the speed changes during the clip,** this does not hold: the range is then as long as the whole speed curve, and `SrcFrame` follows the curve. Five clips with speed changes were tens of frames off, except where the curve happens to cross the straight line.
+
+Stabilis uses this to choose its crop for the used part (`crates/ffi/src/used.rs`). It compares the calculated frame with `SrcFrame`, so it finds out in which direction a clip plays and whether its speed changes. **One frame is not always enough for that:** all speed curves start at the first frame of the file and end at the last one, and in the middle of the file forwards and backwards show the same frame.
+
+Not measured: Adjustment Clips, the free edition, Windows and Linux. For Windows, the authors of another plugin report the same behaviour of `getTimeBounds`; for Linux nobody has.
 
 ## Changing parameters from the plugin (28 December 2026)
 
@@ -153,7 +180,7 @@ Measured in Resolve Studio 21.2.2 with a throwaway test effect and with Stabilis
 
 ## Not measured yet
 
-- Which timeline items get a timeline frame in `SrcFrame`: Adjustment Clips, multicam clips, subclips, timeline-level nodes on the Color page.
+- Which timeline items besides freeze frames get a timeline frame in `SrcFrame`: Adjustment Clips, subclips, timeline-level nodes on the Color page.
 - Trimming a clip after its Fusion composition was made (whether the expressions and `GlobalIn` follow), slip and blade edits.
 - The order of an effect on the Edit page relative to the nodes on the Color page.
 - Proxies, optimized media, Timeline Proxy Mode, render scale during playback, background rendering, Quick Export.

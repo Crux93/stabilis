@@ -14,6 +14,7 @@
 //! never on which frames were rendered before.
 
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use nalgebra::{Matrix3, Rotation3, UnitQuaternion, Vector2, Vector3};
 use rayon::prelude::*;
@@ -199,7 +200,7 @@ struct Levels {
     fast: Option<Vec<UnitQuaternion<f64>>>,
     /// Smoothing of every level but the last, in frames.
     sigmas: Vec<f64>,
-    paths: Vec<Option<Vec<UnitQuaternion<f64>>>>,
+    paths: Vec<OnceLock<Vec<UnitQuaternion<f64>>>>,
 }
 
 impl Levels {
@@ -223,7 +224,7 @@ impl Levels {
                 .filter(|_| !sigmas.is_empty())
                 .map(|hz| fast_pointing(&recorded, hz, params.fps)),
             recorded,
-            paths: vec![None; sigmas.len()],
+            paths: vec![OnceLock::new(); sigmas.len()],
             sigmas,
         }
     }
@@ -232,12 +233,12 @@ impl Levels {
         self.sigmas.len()
     }
 
-    fn path(&mut self, level: usize) -> &[UnitQuaternion<f64>] {
+    fn path(&self, level: usize) -> &[UnitQuaternion<f64>] {
         let Some(&sigma) = self.sigmas.get(level) else {
             return &self.recorded;
         };
         let (recorded, fast) = (&self.recorded, &self.fast);
-        self.paths[level].get_or_insert_with(|| {
+        self.paths[level].get_or_init(|| {
             let low = smooth(recorded, sigma);
             match fast {
                 Some(fast) => low.iter().zip(fast).map(|(v, f)| f * v).collect(),
@@ -247,7 +248,7 @@ impl Levels {
     }
 
     /// The path that follows a (fractional) level per frame.
-    fn blend(&mut self, level: &[f64]) -> Vec<UnitQuaternion<f64>> {
+    fn blend(&self, level: &[f64]) -> Vec<UnitQuaternion<f64>> {
         let last = self.last();
         let mut needed = vec![false; last + 1];
         for &l in level {
@@ -261,7 +262,7 @@ impl Levels {
             self.path(k);
         }
         let at = |k: usize, n: usize| match self.paths.get(k) {
-            Some(path) => path.as_ref().map_or(self.recorded[n], |p| p[n]),
+            Some(path) => path.get().map_or(self.recorded[n], |p| p[n]),
             None => self.recorded[n],
         };
         level
@@ -317,7 +318,7 @@ fn smooth_envelope(level: &[f64], radius: usize) -> Vec<f64> {
 /// out over `radius` frames.
 fn reduction(
     model: &dyn CameraModel,
-    levels: &mut Levels,
+    levels: &Levels,
     frames: &[usize],
     base: &[f64],
     zoom: f64,
@@ -380,6 +381,28 @@ fn distances(used: &[bool]) -> Vec<usize> {
     distance
 }
 
+/// What all plans of a clip with the same smoothing share, whichever part of it is used. Every
+/// value is worked out once, when a plan first asks for it: on a long recording this is nearly all
+/// of the work, and every cut or trim asks for a new plan.
+pub struct Paths {
+    base: Vec<f64>,
+    levels: Levels,
+    /// Zoom that a frame needs on the path with full smoothing.
+    needed: Vec<OnceLock<f64>>,
+}
+
+impl Paths {
+    /// `max_zoom` of `params` does not matter.
+    pub fn new(model: &dyn CameraModel, params: &PathParams) -> Self {
+        let count = model.frame_count();
+        Self {
+            base: (0..count).map(|n| model.base_focal(n)).collect(),
+            levels: Levels::new(model, params),
+            needed: vec![OnceLock::new(); count],
+        }
+    }
+}
+
 /// Smooths the path of the whole clip and picks one zoom for the frames in
 /// `ranges` (the parts that are used, e.g. every piece of one shot on the
 /// timeline; none = the whole clip). Where a frame needs more than that zoom,
@@ -390,6 +413,21 @@ fn distances(used: &[bool]) -> Vec<usize> {
 /// used parts their edge pixels are repeated in the worst case.
 /// With `keep_above_hz` the fast pitch and yaw of the recorded picture are kept.
 pub fn plan(model: &dyn CameraModel, params: &PathParams, ranges: &[Range<usize>]) -> Plan {
+    plan_with(model, &Paths::new(model, params), params, ranges)
+}
+
+/// [`plan`] with the `paths` of an earlier one for the same model, smoothing and frame rate.
+pub fn plan_with(
+    model: &dyn CameraModel,
+    paths: &Paths,
+    params: &PathParams,
+    ranges: &[Range<usize>],
+) -> Plan {
+    let Paths {
+        base,
+        levels,
+        needed: known,
+    } = paths;
     let count = model.frame_count();
     let mut used = vec![false; count];
     for n in ranges.iter().flat_map(Clone::clone).filter(|&n| n < count) {
@@ -400,25 +438,30 @@ pub fn plan(model: &dyn CameraModel, params: &PathParams, ranges: &[Range<usize>
     }
     let frames: Vec<usize> = (0..count).filter(|&n| used[n]).collect();
     let max_zoom = params.max_zoom.max(1.0);
-    let base: Vec<f64> = (0..count).map(|n| model.base_focal(n)).collect();
-    let needed = |views: &[UnitQuaternion<f64>]| {
+    let smoothest = levels.path(0);
+    let needed = |views: &[UnitQuaternion<f64>], level: &[f64]| {
         frames
             .par_iter()
-            .map(|&n| required_zoom(model, n, &views[n], base[n]))
+            .map(|&n| {
+                if level[n] > 0.0 {
+                    required_zoom(model, n, &views[n], base[n])
+                } else {
+                    *known[n].get_or_init(|| required_zoom(model, n, &smoothest[n], base[n]))
+                }
+            })
             .reduce(|| 1.0, f64::max)
     };
-    let mut levels = Levels::new(model, params);
-    let mut views = levels.path(0).to_vec();
-    let mut zoom = (needed(&views) * ZOOM_SLACK).min(max_zoom);
+    let mut views = smoothest.to_vec();
+    let mut zoom = (needed(&views, &vec![0.0; count]) * ZOOM_SLACK).min(max_zoom);
     // Eased in and out over about the smoothing time
     let radius = (params.sigma_s * params.fps * 1.5).round().max(2.0) as usize;
     // The used frames alone decide how much they are smoothed: a bump that is not
     // used must not cost them steadiness. The others give way the more, the
     // further they are from a used frame, so the path has no step at the border.
-    let mut level = reduction(model, &mut levels, &frames, &base, zoom, radius);
+    let mut level = reduction(model, levels, &frames, base, zoom, radius);
     if frames.len() < count {
         let all: Vec<usize> = (0..count).collect();
-        let every = reduction(model, &mut levels, &all, &base, zoom, radius);
+        let every = reduction(model, levels, &all, base, zoom, radius);
         for ((l, e), d) in level.iter_mut().zip(every).zip(distances(&used)) {
             let t = (d as f64 / radius as f64).min(1.0);
             *l += (e - *l).max(0.0) * t * t * (3.0 - 2.0 * t);
@@ -428,7 +471,7 @@ pub fn plan(model: &dyn CameraModel, params: &PathParams, ranges: &[Range<usize>
         views = levels.blend(&level);
     }
     // Even the recorded framing can need more than `max_zoom`
-    let needed = needed(&views);
+    let needed = needed(&views, &level);
     if needed > zoom {
         zoom = needed * ZOOM_SLACK;
     }

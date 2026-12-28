@@ -8,6 +8,7 @@ Thank you for trying it. The versions for Windows and Linux are test versions. Y
 
 - whether Resolve loads the effect,
 - on Linux, whether Resolve tells the effect which file and which frame it shows. Without this Stabilis cannot work,
+- whether Resolve tells the effect which part of a clip is on the timeline. If not, the crop is larger than needed,
 - how fast it plays. The effect works on the processor. On GitHub's machines with 4 cores, one UHD frame took about 70 ms on Linux and 126 ms on Windows for the correction alone. Resolve's own work comes on top,
 - whether files are found on network drives, and in folders whose names have letters such as é, ł or 日.
 
@@ -18,13 +19,14 @@ Use a copy of a project, or a new one, and an original clip from a Sony camera. 
 1. [Install Stabilis](guide.md#install) and start Resolve.
 2. On the Edit page open **Effects > Open FX > Filters** and drag **Stabilis** onto the clip. Not in the list? See [below](#if-stabilis-is-not-in-the-list).
 3. Switch on **Show clip info on the picture** in the Inspector. The dark strip should name your camera and the lens. If there is a red strip, note its text.
+   Cut the clip to a few seconds. The strip should then say that the zoom was chosen for the used part of the clip.
 4. Play the clip with the effect on and off. Is it steadier? Does something look wrong? Does Resolve reach the frame rate of the timeline?
 5. Switch the clip info off, render a few seconds and look at the file.
 
 If you have more time:
 
 - Use the effect in a node on the Color page.
-- Resolve Studio on Windows: open **Workspace > Workflow Integrations > Stabilis**. On Linux run **Workspace > Scripts > Stabilis - Update Ranges** on the Edit page. The clip info should then say that the zoom was chosen for the parts used on your timelines.
+- Resolve Studio on Windows: open **Workspace > Workflow Integrations > Stabilis**. On Linux run **Workspace > Scripts > Stabilis - Update Ranges** on the Edit page. The clip info should then say that the zoom was chosen for the parts used on your timelines, the same for all pieces of a file.
 - Try a clip on a network drive, or in a folder with letters such as é, ł or 日 in its name.
 
 ## Send the result

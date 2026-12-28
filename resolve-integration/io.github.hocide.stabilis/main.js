@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Stabilis workflow integration for DaVinci Resolve Studio.
 //
-// On the Edit and Color pages Resolve does not tell an effect the clip's in
-// and out points. This small Electron app, run by Resolve (Workspace >
+// The Stabilis effect sees one clip at a time, so the pieces of a shot can get
+// different crops. This small Electron app, run by Resolve (Workspace >
 // Workflow Integrations > Stabilis), keeps ranges.json in the folder of Stabilis
 // (platform.js) up to date with the file frames of every video piece on the
-// current timeline (ranges.js). The Stabilis effect then chooses its crop for
-// those parts only.
+// current timeline (ranges.js). The effect then gives all pieces of a file the
+// same crop.
 // Closing the window only hides it: the app keeps working until Resolve quits,
 // and choosing it in the menu again shows the window. Without a connection to
 // Resolve there is nothing to keep working, so then closing the window quits.
@@ -116,7 +116,7 @@ async function check() {
         const what = nested === 1
             ? '1 clip is a compound clip, a multicam clip or a nested timeline.'
             : `${nested} clips are compound clips, multicam clips or nested timelines.`;
-        notes.push(`${what} Stabilis does not look inside: there the crop is usually chosen for the whole file.`);
+        notes.push(`${what} Stabilis does not look inside: there every clip gets a crop of its own.`);
     }
     if (damaged) {
         notes.push('The old ranges file was damaged. Stabilis kept it as ranges.bad.json and started a new one.');

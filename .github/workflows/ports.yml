@@ -80,7 +80,7 @@ jobs:
           # (without the variable a red strip would do), and with a file it cannot read, the plugin
           # has to draw its red strip
           python3 tools/gen-test-clips/gyro_clip.py "$RUNNER_TEMP/gyro.mp4"
-          HARNESS_MUST_STABILIZE=1 build/linux/cmake/harness "$plugin" "$RUNNER_TEMP/gyro.mp4" 50
+          HARNESS_MUST_STABILIZE=1 build/linux/cmake/harness "$plugin" "$RUNNER_TEMP/gyro.mp4" 30
           echo "not a video" > "$RUNNER_TEMP/clip.mp4"
           build/linux/cmake/harness "$plugin" "$RUNNER_TEMP/clip.mp4" 0
       - name: Install, run and remove it in this container, as root
@@ -161,7 +161,7 @@ jobs:
         run: |
           plugin=build/windows/stage/Stabilis.ofx.bundle/Contents/Win64/Stabilis.ofx
           python tools/gen-test-clips/gyro_clip.py "$RUNNER_TEMP/gyro.mp4"
-          HARNESS_MUST_STABILIZE=1 build/windows/cmake/Release/harness "$plugin" "$RUNNER_TEMP/gyro.mp4" 50
+          HARNESS_MUST_STABILIZE=1 build/windows/cmake/Release/harness "$plugin" "$RUNNER_TEMP/gyro.mp4" 30
           echo "not a video" > "$RUNNER_TEMP/clip.mp4"
           build/windows/cmake/Release/harness "$plugin" "$RUNNER_TEMP/clip.mp4" 0
       - name: Install, run and remove it on this machine

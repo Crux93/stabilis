@@ -4,7 +4,7 @@
         <Id>io.github.hocide.stabilis</Id>
         <Name>Stabilis</Name>
         <Version>@VERSION@</Version>
-        <Description>Keeps the Stabilis effect's crop to the parts of each clip that are on the timeline</Description>
+        <Description>Gives all parts of a file that are on the timeline the same crop in the Stabilis effect</Description>
         <FilePath>main.js</FilePath>
     </Plugin>
 </BlackmagicDesign>

@@ -31,20 +31,22 @@ pub struct StabilisUse {
     pub src_frame: c_int,
 }
 
+/// The file that is shown.
+#[derive(Debug, Clone, Copy)]
+pub struct File {
+    /// Number of frames.
+    pub count: usize,
+    pub fps: f64,
+    /// How many frames around the used ones get the same crop.
+    pub margin: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Direction {
     Forward,
     Backward,
-}
-
-/// What the render calls of a clip have shown so far. It is kept, so that the crop does not depend
-/// on which frame is rendered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Finding {
-    /// None: the speed changes during the clip.
-    direction: Option<Direction>,
-    /// A later frame did not fit what the first one had shown.
-    corrected: bool,
+    /// Not known. This happens in the middle of the file, where both show the same frame.
+    Either,
 }
 
 impl StabilisUse {
@@ -57,41 +59,72 @@ impl StabilisUse {
             && self.start <= self.end
     }
 
-    /// File frames per step of time, for a file of `count` frames.
-    fn rate(&self, count: usize) -> f64 {
-        count as f64 / (self.end - self.start + 1.0)
+    /// Steps of time in which the host plays the whole file.
+    fn length(&self) -> f64 {
+        self.end - self.start + 1.0
     }
 
-    fn file_frame(&self, time: f64, direction: Direction, count: usize) -> f64 {
-        self.rate(count)
-            * match direction {
-                Direction::Forward => time - self.start,
-                Direction::Backward => self.end - time,
-            }
+    /// File frames per step of time.
+    fn rate(&self, file: &File) -> f64 {
+        file.count as f64 / self.length()
     }
 
-    /// First and last used file frame, not limited to the file.
-    fn span(&self, direction: Direction, count: usize) -> (f64, f64) {
-        let [a, b] = [self.first, self.last].map(|t| self.file_frame(t, direction, count));
-        (a.min(b).floor(), a.max(b).ceil())
+    /// First and last used file frame if the speed does not change, not limited to the file.
+    fn span(&self, direction: Direction, file: &File) -> (f64, f64) {
+        let rate = self.rate(file);
+        let forward = (self.first - self.start, self.last - self.start);
+        let backward = (self.end - self.last, self.end - self.first);
+        let (first, last) = match direction {
+            Direction::Forward => forward,
+            Direction::Backward => backward,
+            Direction::Either => (forward.0.min(backward.0), forward.1.max(backward.1)),
+        };
+        ((first * rate).floor(), (last * rate).ceil())
     }
 
-    /// The direction in which the file frame of this call fits the time. In the middle of a file
-    /// both may, then the better one counts.
-    fn direction(&self, count: usize) -> Option<Direction> {
-        // Up to one frame and two steps can be right: Resolve rounds the frame, the time and the
-        // length of the source range (2.33 frames measured at 1.33 file frames per step). One frame
-        // more for files whose metadata is not exactly as long as the video
-        let tolerance = 2.0 + 2.0 * self.rate(count);
-        [Direction::Forward, Direction::Backward]
-            .map(|d| {
-                let off = self.file_frame(self.time, d, count) - f64::from(self.src_frame);
-                (off.abs(), d)
-            })
-            .into_iter()
-            .filter(|&(off, _)| off <= tolerance)
-            .reduce(|a, b| if b.0 < a.0 { b } else { a })
-            .map(|(_, d)| d)
+    /// How far `SrcFrame` can be from the calculated frame. Up to one frame and two steps can be
+    /// right: Resolve rounds the frame, the time and the length of the source range (2.33 frames
+    /// measured at 1.33 file frames per step). One frame more for files whose metadata is not
+    /// exactly as long as the video.
+    fn tolerance(&self, file: &File) -> f64 {
+        2.0 + 2.0 * self.rate(file)
+    }
+
+    /// The direction in which the file frame of this call fits the time.
+    fn direction(&self, file: &File) -> Option<Direction> {
+        let fits = |steps: f64| {
+            (steps * self.rate(file) - f64::from(self.src_frame)).abs() <= self.tolerance(file)
+        };
+        match (fits(self.time - self.start), fits(self.end - self.time)) {
+            (true, true) => Some(Direction::Either),
+            (true, false) => Some(Direction::Forward),
+            (false, true) => Some(Direction::Backward),
+            (false, false) => None,
+        }
+    }
+
+    /// Whether the average speed is one that a clip often has all through: normal speed, twice or
+    /// four times as fast or slow, or the file read at another common frame rate (Clip Attributes).
+    /// A clip whose speed changes has any average.
+    fn has_usual_speed(&self, file: &File, timeline_fps: f64) -> bool {
+        let steps = file.count as f64 * timeline_fps;
+        let set = [0.25, 0.5, 1.0, 2.0, 4.0].map(|speed| steps / file.fps / speed);
+        let read = [24.0, 25.0, 30.0, 50.0, 60.0].map(|fps| steps / fps);
+        set.into_iter()
+            .chain(read)
+            .flat_map(|length| [length, length * 1.001, length / 1.001]) // 24 and 23.976
+            .any(|length| (length - self.length()).abs() <= 1.5)
+    }
+
+    /// Whether the first frame of the clip can look like one of a constant speed although the speed
+    /// changes. All speed curves meet at both ends of the file. And a clip that starts or ends at
+    /// normal speed stays close to the average as long as that is about the same.
+    fn can_hide_a_change(&self, file: &File, timeline_fps: f64) -> bool {
+        let normal = file.fps / timeline_fps;
+        let near = 2.0 * file.margin as f64 / normal;
+        let from_the_ends = (self.first - self.start).min(self.end - self.last);
+        from_the_ends < near
+            || from_the_ends * (self.rate(file) - normal).abs() <= self.tolerance(file)
     }
 
     /// Whether the host counts the rendered frame to the used part. It may be one past its end.
@@ -107,49 +140,38 @@ impl StabilisUse {
             && !spans.any(|(first, last)| (first..=last).contains(&shown))
     }
 
-    /// What is known about the clip after this call.
-    fn find(&self, before: Option<Finding>, count: usize, margin: usize) -> Finding {
-        let direction = self.direction(count);
-        let Some(before) = before else {
-            return Finding {
-                direction,
-                corrected: false,
-            };
-        };
-        let Some(assumed) = before.direction else {
-            return before;
-        };
-        let (first, last) = self.span(assumed, count);
-        let widened = (first - margin as f64, last + margin as f64);
-        if direction == Some(assumed) || !self.is_missing_from([widened].into_iter()) {
-            return before;
-        }
-        // The first frame was one where several answers fit, such as the middle of a file that
-        // plays backwards or a frame at which a changing speed happens to meet the average one
-        Finding {
-            direction: direction.filter(|_| !before.corrected),
-            corrected: true,
-        }
+    /// How the clip plays, as far as this call shows. None: the speed changes during the clip,
+    /// or it may do so.
+    fn first_answer(&self, file: &File, timeline_fps: f64) -> Option<Direction> {
+        self.direction(file).filter(|_| {
+            self.has_usual_speed(file, timeline_fps) || !self.can_hide_a_change(file, timeline_fps)
+        })
     }
 
-    /// The first and the last used frame of a file with `count` frames.
-    fn frames(&self, finding: Option<Finding>, count: usize) -> Option<(usize, usize)> {
-        let (first, last) = match finding {
-            Some(finding) => self.span(finding.direction?, count),
-            None => (
-                (self.first - self.start).round(),
-                (self.last - self.start).round(),
-            ),
-        };
-        let end = count as f64 - 1.0;
+    /// Whether a used frame shows that the speed changes after all.
+    fn contradicts(&self, direction: Direction, file: &File) -> bool {
+        let (first, last) = self.span(direction, file);
+        let margin = file.margin as f64;
+        self.is_missing_from([(first - margin, last + margin)].into_iter())
+            && self.direction(file).is_none_or(|d| d != direction)
+    }
+
+    /// The first and the last used frame of the file.
+    fn frames(&self, (first, last): (f64, f64), file: &File) -> Option<(usize, usize)> {
+        let end = file.count as f64 - 1.0;
         (first <= end && last >= 0.0).then(|| (first.max(0.0) as usize, last.min(end) as usize))
     }
 }
 
-/// The findings of all clips in this session, by file and by what the host says about the clip.
+/// How the clips of this session play, by file and by what the host says about the clip. The first
+/// answer is kept, so that the crop does not depend on which frame is rendered. It changes
+/// once at most: to None, when a frame shows that the speed changes.
 pub struct Findings<K>(LazyLock<Mutex<KnownClips<K>>>);
 
-type KnownClips<K> = HashMap<(K, [u64; 4]), Finding>;
+type KnownClips<K> = HashMap<(K, [u64; 4]), Option<Direction>>;
+
+/// A few bytes each: the limit only guards a very long session.
+const MOST_CLIPS: usize = 4096;
 
 impl<K: Clone + Eq + Hash> Findings<K> {
     pub const fn new() -> Self {
@@ -157,34 +179,42 @@ impl<K: Clone + Eq + Hash> Findings<K> {
     }
 
     /// The first and the last file frame of the clip that are used, None if that is not known.
-    /// `count`: frames of the file. `margin`: how many frames around them get the same crop.
     pub fn used_frames(
         &self,
-        file: &K,
+        key: &K,
         used: &StabilisUse,
-        count: usize,
-        margin: usize,
+        file: &File,
+        timeline_fps: f64,
     ) -> Option<(usize, usize)> {
-        if count == 0 || !used.is_valid() {
+        let known = |v: f64| v.is_finite() && v > 0.0;
+        if file.count == 0 || !used.is_valid() || !known(file.fps) || !known(timeline_fps) {
             return None;
         }
         if used.src_frame < 0 {
-            return used.frames(None, count);
+            let first_and_last = [used.first, used.last].map(|t| (t - used.start).round());
+            return used.frames(first_and_last.into(), file);
         }
         let key = (
-            file.clone(),
+            key.clone(),
             [used.first, used.last, used.start, used.end].map(f64::to_bits),
         );
-        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = known.get(&key).copied();
-        let finding = used.find(before, count, margin);
-        if before != Some(finding) {
-            if known.len() >= 1024 {
-                known.clear(); // a few bytes each: the bound only guards a long session
+        let mut clips = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = clips.get(&key).copied();
+        let direction = match before {
+            None => used.first_answer(file, timeline_fps),
+            Some(answer) => answer.filter(|&d| !used.contradicts(d, file)),
+        };
+        if before != Some(direction) {
+            if clips.len() >= MOST_CLIPS {
+                // Any frame gives the other answers again
+                clips.retain(|_, answer| answer.is_none());
+                if clips.len() >= MOST_CLIPS {
+                    clips.clear();
+                }
             }
-            known.insert(key, finding);
+            clips.insert(key, direction);
         }
-        used.frames(Some(finding), count)
+        used.frames(used.span(direction?, file), file)
     }
 }
 
@@ -192,6 +222,7 @@ impl<K: Clone + Eq + Hash> Findings<K> {
 mod tests {
     use super::*;
 
+    const FPS: f64 = 25.0;
     const MARGIN: usize = 13;
 
     /// A clip whose source range is 0…`length` − 1, as on the Edit and Color pages.
@@ -206,11 +237,21 @@ mod tests {
         }
     }
 
+    /// The answers to these render calls, for a 25p file on a timeline with 25 fps.
     fn used(calls: &[StabilisUse], count: usize) -> Vec<Option<(usize, usize)>> {
+        used_at(FPS, calls, count)
+    }
+
+    fn used_at(fps: f64, calls: &[StabilisUse], count: usize) -> Vec<Option<(usize, usize)>> {
         let findings = Findings::new();
+        let file = File {
+            count,
+            fps,
+            margin: (fps * 0.5).round() as usize,
+        };
         calls
             .iter()
-            .map(|c| findings.used_frames(&"clip", c, count, MARGIN))
+            .map(|c| findings.used_frames(&"clip", c, &file, FPS))
             .collect()
     }
 
@@ -325,8 +366,14 @@ mod tests {
             ),
         ];
         for (name, length, bounds, calls, count, expected) in cases {
+            let fps = match name {
+                _ if name.starts_with("50p") => 50.0,
+                _ if name.starts_with("23.976p") => 23.976,
+                _ => FPS,
+            };
             let calls = calls.map(|(time, frame)| clip(length, bounds, time, frame));
-            assert_eq!(used(&calls, count), [Some(expected); 2], "{name}");
+            let answers = used_at(fps, &calls, count);
+            assert_eq!(answers, [Some(expected); 2], "{name}");
         }
     }
 
@@ -367,35 +414,99 @@ mod tests {
     #[test]
     fn a_changing_speed_gives_no_frames() {
         for (length, curve) in &CURVES[..4] {
-            let calls =
-                [50.0, 60.0, 120.0].map(|t| clip(*length, (50.0, 149.0), t, curve(t) as c_int));
+            let call = |t: i32| {
+                let t = f64::from(t);
+                clip(*length, (50.0, 149.0), t, curve(t) as c_int)
+            };
             // also not where the curve crosses the average speed
-            let crossing = (50..150)
-                .map(f64::from)
-                .map(|t| clip(*length, (50.0, 149.0), t, curve(t) as c_int));
-            assert_eq!(used(&calls, 500), [None; 3], "{length}");
-            let all: Vec<_> = calls.into_iter().chain(crossing).collect();
-            assert_eq!(used(&all, 500), vec![None; 103], "{length}");
+            let calls: Vec<_> = [50, 60, 120].into_iter().chain(50..150).map(call).collect();
+            assert_eq!(used(&calls, 500), vec![None; 103], "{length}");
         }
         // A freeze frame: Resolve passes the frame of the timeline instead
         let freeze = clip(1.5e6, (90000.0, 90097.0), 90010.0, 90010);
         assert_eq!(used(&[freeze], 500), [None]);
     }
 
-    /// Whatever part of a curve is used and whichever frame comes first: once the clip has been
-    /// shown, every frame of it is among the used ones or there are none, and the crop has not
-    /// changed more than twice on the way.
     #[test]
-    fn no_frame_of_a_clip_is_left_out_for_long() {
-        let constant: [Curve; 5] = [
+    fn near_the_ends_of_the_file_only_a_usual_speed_is_believed() {
+        // All of these are at the first frame of the file, which every speed shows first
+        let at_the_start = |fps, length| used_at(fps, &[clip(length, (0.0, 99.0), 0.0, 0)], 500)[0];
+        for (fps, length, last) in [
+            (25.0, 500.0, 99),
+            (50.0, 250.0, 198),
+            (50.0, 500.0, 99), // 50%, or read as 25p
+            (25.0, 250.0, 198),
+            (25.0, 521.0, 96),  // read as 24p
+            (59.94, 521.0, 96), // the same
+            (23.976, 521.0, 96),
+            (23.976, 522.0, 95), // on a timeline that counts 23.976 as 24
+        ] {
+            let expected = Some((0, last));
+            assert_eq!(at_the_start(fps, length), expected, "{fps} {length}");
+        }
+        // 100% and then 25%, 200% and then 100%, 100% with a short part at 400%, a constant 110%
+        for length in [1700.0, 400.0, 485.0, 455.0] {
+            assert_eq!(at_the_start(25.0, length), None, "{length}");
+        }
+        let backwards = clip(455.0, (355.0, 454.0), 454.0, 0);
+        assert_eq!(used(&[backwards], 500), [None]);
+        // Further inside the file the frame tells: at 110% it has moved on by 20 frames
+        let inside = clip(455.0, (200.0, 250.0), 200.0, 220);
+        assert_eq!(used(&[inside], 500), [Some((219, 275))]);
+        // but not in a long file with a short fast part: 100 s in, the average is still too close
+        let long = clip(49_970.0, (2500.0, 3000.0), 2500.0, 2500);
+        assert_eq!(used(&[long], 50_000), [None]);
+    }
+
+    #[test]
+    fn in_the_middle_of_the_file_both_directions_count() {
+        let backwards = |time: f64| clip(500.0, (200.0, 350.0), time, 499 - time as c_int);
+        let calls = [249.0, 251.0, 340.0, 251.0].map(backwards);
+        // forwards it would be 200–350, backwards it is 149–299
+        assert_eq!(used(&calls, 500), [Some((149, 350)); 4]);
+        let backward = Some((149, 299));
+        assert_eq!(
+            used(&[backwards(340.0), backwards(249.0)], 500),
+            [backward; 2]
+        );
+    }
+
+    #[test]
+    fn a_change_of_speed_behind_a_usual_average_is_noticed_later() {
+        // 50%, 200%, 83%, on average 100%: the first frames fit, at the end frame 250 is shown
+        let (length, curve) = CURVES[3];
+        let call = |t: f64| clip(length, (0.0, 200.0), t, curve(t) as c_int);
+        let answers = used(&[0.0, 3.0, 100.0, 200.0, 0.0].map(call), 500);
+        let first = Some((0, 200));
+        assert_eq!(answers, [first, first, first, None, None]);
+        let there = clip(500.0, (300.0, 400.0), 310.0, 310);
+        let back = clip(500.0, (300.0, 400.0), 390.0, 109);
+        let answers = used(&[there, back, there, back], 500);
+        assert_eq!(answers, [Some((300, 400)), None, None, None]);
+    }
+
+    /// Whatever part of a clip is used and whichever frame comes first: the answer changes once at
+    /// most, and then to none; at a constant speed it never changes. After the clip was shown once,
+    /// no used frame is missing.
+    #[test]
+    fn no_used_frame_is_left_out_for_good() {
+        let constant: [Curve; 6] = [
             (500.0, |t| t),
             (500.0, |t| 499.0 - t),
             (250.0, |t| 2.0 * t),
             (1000.0, |t| t / 2.0),
             (375.0, |t| (t - 0.98) * 4.0 / 3.0),
+            (455.0, |t| (454.0 - t) * 500.0 / 455.0),
         ];
-        for (i, (length, curve)) in CURVES.iter().chain(&constant).enumerate() {
-            for (first, last) in [(0, 60), (0, 249), (40, 200), (110, 240), (200, 249)] {
+        for (i, (length, curve)) in constant.iter().chain(&CURVES).enumerate() {
+            for (first, last) in [
+                (0, 60),
+                (0, 249),
+                (3, 90),
+                (40, 200),
+                (110, 240),
+                (200, 249),
+            ] {
                 let bounds = (f64::from(first), f64::from(last));
                 let call = |t: i32| {
                     let t = f64::from(t);
@@ -409,60 +520,40 @@ mod tests {
                         .collect();
                     let answers = used(&calls, 500);
                     let changes = answers.windows(2).filter(|w| w[0] != w[1]).count();
-                    let again = calls.len() - (last - first + 1) as usize;
                     let what = format!("curve {i}, {bounds:?} from {start}");
-                    assert!(changes <= 2, "{what}: {changes} changes");
-                    for (call, answer) in calls.iter().zip(&answers).skip(again) {
-                        assert_eq!(answer, answers.last().unwrap(), "{what}");
-                        let spans = answer
-                            .iter()
-                            .map(|&(a, b)| (a as f64 - MARGIN as f64, b as f64 + MARGIN as f64));
-                        assert!(
-                            answer.is_none() || !call.is_missing_from(spans),
-                            "{what}: {call:?} is not in {answer:?}"
-                        );
-                    }
+                    assert!(
+                        changes <= usize::from(i >= constant.len()),
+                        "{what}: {changes}"
+                    );
+                    let Some((a, b)) = *answers.last().unwrap() else {
+                        continue;
+                    };
+                    let span = (a as f64 - MARGIN as f64, b as f64 + MARGIN as f64);
+                    let missing = calls.iter().find(|c| c.is_missing_from([span].into_iter()));
+                    assert!(missing.is_none(), "{what}: {missing:?} is not in {span:?}");
                 }
             }
         }
     }
 
     #[test]
-    fn a_frame_that_fits_both_ways_does_not_decide_for_good() {
-        let bounds = (200.0, 350.0);
-        let backwards = |time: f64| clip(500.0, bounds, time, 499 - time as c_int);
-        // Rounding makes the first frame, in the middle of the file, look like one that plays forwards
-        let mut middle = backwards(249.0);
-        middle.src_frame = 249;
-        let answers = used(
-            &[middle, backwards(251.0), backwards(340.0), backwards(251.0)],
-            500,
-        );
-        let forward = Some((200, 350));
-        let backward = Some((149, 299));
-        // The second frame is inside the wrong part, the third is not
-        assert_eq!(answers, [forward, forward, backward, backward]);
-    }
-
-    #[test]
-    fn a_speed_that_changes_later_is_noticed_when_a_frame_is_missing() {
-        // 100% up to frame 100, then 25%, from the start of the file: the first frames fit
-        let curve = |t: f64| {
-            if t < 100.0 {
-                t
-            } else {
-                100.0 + (t - 100.0) / 4.0
-            }
+    fn a_long_session_keeps_what_was_learned_about_changing_speeds() {
+        let findings = Findings::new();
+        let file = File {
+            count: 500,
+            fps: FPS,
+            margin: MARGIN,
         };
-        let length = 1700.0;
-        let call = |t: f64| clip(length, (0.0, 200.0), t, curve(t) as c_int);
-        let answers = used(&[call(0.0), call(3.0), call(90.0), call(0.0)], 500);
-        assert_eq!(answers, [Some((0, 59)), Some((0, 59)), None, None]);
-        // It can change its mind once, not again and again
+        let ask = |c: &StabilisUse| findings.used_frames(&"clip", c, &file, FPS);
         let there = clip(500.0, (300.0, 400.0), 310.0, 310);
         let back = clip(500.0, (300.0, 400.0), 390.0, 109);
-        let answers = used(&[there, back, there, back], 500);
-        assert_eq!(answers, [Some((300, 400)), Some((99, 199)), None, None]);
+        assert_eq!((ask(&there), ask(&back)), (Some((300, 400)), None));
+        for i in 0..2 * MOST_CLIPS {
+            let last = 100.0 + i as f64 / 100.0;
+            assert!(ask(&clip(500.0, (50.0, last), 60.0, 60)).is_some());
+        }
+        assert_eq!(ask(&there), None);
+        assert!(findings.0.lock().unwrap().len() <= MOST_CLIPS);
     }
 
     #[test]

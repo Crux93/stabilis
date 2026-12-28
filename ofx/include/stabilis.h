@@ -52,8 +52,10 @@ int stabilis_last_error_code(void);
 // `used` is NULL if the host says nothing about the used part.
 const StabilisClip* stabilis_open(const char* path, const StabilisParams* params, const StabilisUse* used);
 // Whether the crop of a clip that was opened with `used` still fits what the host says in another
-// render call. If not (0), open the clip again with it: the frame is used, but the crop was not
-// chosen for it. This happens when the first frame could not tell how the clip plays.
+// render call. If not (0), the frame is used, but the crop was not chosen for it: the speed changes
+// during the clip, and the first frame did not show it. Open the clip again with this call, but not
+// before a pause between renders, because the crop changes then. Until then the picture stays free
+// of empty edges and is only a little less steady.
 int stabilis_covers(const StabilisClip* clip, const StabilisUse* used);
 void stabilis_close(const StabilisClip* clip);
 
