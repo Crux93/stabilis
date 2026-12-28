@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+:root { color-scheme: light dark; }
+body { font: 13px/1.45 -apple-system, "Helvetica Neue", sans-serif; color: #1d1d1f; }
+h2 { font-size: 17px; margin: 0 0 8px; }
+p, ul, ol { margin: 0 0 9px; }
+ul, ol { padding-left: 20px; }
+li { margin-bottom: 3px; }
+a { color: #0060c0; }
+@media (prefers-color-scheme: dark) {
+    body { color: #f2f2f4; }
+    a { color: #6cb4ff; }
+}
+</style>
+</head>
+<body>
+<h2>Stabilis is installed</h2>
+<p><b>How to use it</b></p>
+<ol>
+<li>Start DaVinci Resolve. In Resolve Studio choose <b>Workspace &gt; Workflow Integrations &gt; Stabilis</b>, once after every start of Resolve. It tells the effect which parts of each clip are on the timeline, so the crop is chosen for those parts only. You can close its window; it keeps working.</li>
+<li>On the <b>Edit</b> page open <b>Effects &gt; Open FX &gt; Filters</b>. Drag <b>Stabilis</b> onto a clip. On the Color page you can add it as a node.</li>
+<li>Play the clip. If you want a steadier picture, raise <b>Smoothing</b> in the Inspector. More smoothing can need a larger crop.</li>
+</ol>
+<p>In the free edition you cannot open that window. The crop is then chosen for the whole file, so it can be larger than needed.</p>
+
+<p><b>A red strip at the top of the picture</b> means that Stabilis cannot stabilize this clip. The strip says why. It is also in the files you render, so fix the cause or remove the effect from that clip.</p>
+
+<p><b>Good to know</b></p>
+<ul>
+<li>Use the original file from the camera. Proxies and converted copies have no gyro data.</li>
+<li>On the A7S III, S&amp;Q clips and 4K clips at 100p and 120p have no gyro data. Other cameras may do the same.</li>
+<li>Put Stabilis on the camera clip itself, and do not zoom or move that clip in the Inspector. To zoom, put an Adjustment Clip above it and zoom there.</li>
+<li>The timeline must have the same shape as the clip, for example 16:9.</li>
+<li>If your lens has its own optical stabilization, it is best to switch it off when you film.</li>
+</ul>
+
+<p>Guide: <a href="https://github.com/Hocide/stabilis/blob/v@VERSION@/docs/guide.md">https://github.com/Hocide/stabilis/blob/v@VERSION@/docs/guide.md</a><br>
+Problems and questions: <a href="https://github.com/Hocide/stabilis/issues">https://github.com/Hocide/stabilis/issues</a><br>
+Source code of this version: <a href="https://github.com/Hocide/stabilis/tree/v@VERSION@">https://github.com/Hocide/stabilis/tree/v@VERSION@</a></p>
+</body>
+</html>

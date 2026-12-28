@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/sony", "crates/ffi", "crates/cli"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/Hocide/stabilis"
+publish = false
+
+[workspace.dependencies]
+stabilis-core = { path = "crates/core" }
+stabilis-sony = { path = "crates/sony" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+nalgebra = "0.35"
+rayon = "1.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Pinned to master: the crates.io release (0.2.6) predates the 2026 Sony metadata updates.
+telemetry-parser = { git = "https://github.com/AdrianEddy/telemetry-parser.git", rev = "dd84a62890bd138a2a0a539c4bf3438032766211" }
+
+[profile.release]
+# Keep line tables so crashes inside Resolve can be symbolicated.
+debug = "line-tables-only"

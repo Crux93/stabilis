@@ -1,0 +1,23 @@
+# Build output
+/target/
+/build/
+*.ofx.bundle/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Generated test media and evaluation output (never commit footage)
+/media/
+/eval/out/
+
+# macOS
+.DS_Store
+
+# Installers for testers (packaging/macos/build.sh)
+/dist/
+
+# Local notes, never published
+/notes/
+CLAUDE.local.md

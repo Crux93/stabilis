@@ -1,0 +1,10 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Removes the previous version of the plugin: a file left over from it would
+# break the signature of the new bundle. $3 is the disk being installed to.
+set -euo pipefail
+umask 022
+
+plugins="${3%/}/Library/OFX/Plugins"
+mkdir -p "$plugins"  # missing on a Mac without other OpenFX plugins
+rm -rf "$plugins/Stabilis.ofx.bundle"

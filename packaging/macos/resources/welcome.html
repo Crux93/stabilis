@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+:root { color-scheme: light dark; }
+body { font: 13px/1.45 -apple-system, "Helvetica Neue", sans-serif; color: #1d1d1f; }
+h2 { font-size: 17px; margin: 0 0 8px; }
+p, ul { margin: 0 0 9px; }
+ul { padding-left: 20px; }
+li { margin-bottom: 3px; }
+a { color: #0060c0; }
+.small { font-size: 11px; }
+@media (prefers-color-scheme: dark) {
+    body { color: #f2f2f4; }
+    a { color: #6cb4ff; }
+}
+</style>
+</head>
+<body>
+<h2>Stabilis @VERSION@</h2>
+<p>Stabilis is an effect for DaVinci Resolve. It steadies clips from Sony cameras with the gyro data that the camera saved in the file.</p>
+
+<p><b>You need</b></p>
+<ul>
+<li>DaVinci Resolve 21.1 or newer from the Blackmagic Design website, started at least once. The Mac App Store edition is untested.</li>
+<li>macOS 15 or newer, because DaVinci Resolve 21.1 needs it.</li>
+<li>A Mac with Apple silicon. Intel Macs are untested.</li>
+</ul>
+<p>Stabilis was tested in DaVinci Resolve Studio. The free edition is untested. It gets only the effect: the window and the scripts listed below need Resolve Studio.</p>
+
+<p><b>What will be installed</b></p>
+<ul>
+<li>The Stabilis effect, in <i>/Library/OFX/Plugins</i>.</li>
+<li>For Resolve Studio: the <i>Stabilis</i> window (Workspace &gt; Workflow Integrations) and the scripts <i>Stabilis - Update Ranges</i> and <i>Stabilis - Stabilize Selected</i> (Workspace &gt; Scripts), in <i>/Library/Application Support/Blackmagic Design/DaVinci Resolve</i>.</li>
+</ul>
+<p>Save your work and quit DaVinci Resolve before you continue.</p>
+
+<p class="small">Stabilis is free software under the GNU GPL, version 3 or later, and comes without any warranty. Source code of this version: <a href="https://github.com/Hocide/stabilis/tree/v@VERSION@">https://github.com/Hocide/stabilis/tree/v@VERSION@</a></p>
+<p class="small">Stabilis is not affiliated with or endorsed by Sony or Blackmagic Design. Sony and SteadyShot are trademarks of Sony Group Corporation. DaVinci Resolve is a trademark of Blackmagic Design.</p>
+</body>
+</html>

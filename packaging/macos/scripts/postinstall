@@ -1,0 +1,41 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Puts the menu scripts and the workflow integration into Resolve's folders.
+# Resolve creates those folders itself and some belong to the user, so a folder
+# that exists is never changed. $3 is the disk being installed to.
+set -euo pipefail
+umask 022
+
+here="$(cd "$(dirname "$0")" && pwd)"
+support="${3%/}/Library/Application Support/Blackmagic Design/DaVinci Resolve"
+scripts="$support/Fusion/Scripts/Edit"
+integrations="$support/Workflow Integration Plugins"
+integration="io.github.hocide.stabilis"
+user="$(stat -f %Su /dev/console)"  # who is logged in; root if nobody is
+
+# Creates a missing folder the way Resolve does at its first start: it belongs to
+# the user and is as open as its parent. As root's, it would lock Resolve out.
+add_folder() {
+    local parent
+    [[ ! -d "$1" ]] || return 0
+    parent="$(dirname "$1")"
+    add_folder "$parent"
+    mkdir "$1"
+    chown "$user:$(stat -f %g "$parent")" "$1"
+    chmod "$(stat -f %Lp "$parent")" "$1"
+}
+
+add_folder "$scripts"
+add_folder "$integrations"
+for file in "$here/resolve/Edit/"*.py; do
+    target="$scripts/$(basename "$file")"
+    rm -f "$target"  # replace it even if it is a link
+    cp -X "$file" "$target"
+    chmod 644 "$target"
+done
+rm -rf "${integrations:?}/$integration"
+mkdir "$integrations/$integration"
+for file in "$here/resolve/$integration/"*; do
+    cp -X "$file" "$integrations/$integration/"
+done
+chmod -R u=rwX,go=rX "$integrations/$integration"

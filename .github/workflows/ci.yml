@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Tests on both architectures and the installer, for every change on main and
+# every pull request. release.yml calls it too, so a release is the package
+# that was tested here.
+# Actions are pinned to a commit, because a tag can be moved.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  apple-silicon:
+    name: Tests and installer (Apple silicon)
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install --no-self-update
+
+      - name: Formatting
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Rust tests
+        run: cargo test --locked
+      - name: Workflow integration and installer check (JavaScript)
+        run: |
+          for file in resolve-integration/io.github.hocide.stabilis/*.js; do node --check "$file"; done
+          node --test "resolve-integration/test/*.test.js" "packaging/macos/test/*.test.js"
+      - name: Resolve scripts (Python)
+        run: |
+          python3 -m py_compile resolve-scripts/Edit/*.py
+          python3 -m unittest discover -s resolve-scripts/test
+
+      - name: Build the installer
+        run: ./packaging/macos/build.sh
+      - name: Render one frame with the built plugin, outside Resolve
+        run: |
+          ofx/harness/build.sh
+          # There is no footage in the repository: with a file it cannot read, the plugin has to draw its red strip
+          echo "not a video" > "$RUNNER_TEMP/clip.mp4"
+          build/harness build/release/Stabilis.ofx.bundle/Contents/MacOS/Stabilis.ofx "$RUNNER_TEMP/clip.mp4" 0
+      - name: Install the package on this machine
+        run: packaging/macos/test/install_test.sh dist/Stabilis-*.pkg
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer
+          path: dist/Stabilis-*.pkg*
+          if-no-files-found: error
+
+  intel:
+    name: Tests (Intel)
+    needs: apple-silicon
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install --no-self-update
+      - name: Rust tests
+        run: cargo test --locked
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer
+          path: ${{ runner.temp }}/installer
+      - name: Load the plugin from the installer
+        run: |
+          pkgutil --expand-full "$RUNNER_TEMP"/installer/Stabilis-*.pkg "$RUNNER_TEMP/package"
+          python3 - "$RUNNER_TEMP/package/Stabilis.pkg/Payload/Contents/MacOS/Stabilis.ofx" <<'PYTHON'
+          import ctypes
+          import platform
+          import sys
+
+          class OfxPlugin(ctypes.Structure):  # the first fields of the struct in ofxCore.h
+              _fields_ = [("api", ctypes.c_char_p), ("api_version", ctypes.c_int), ("identifier", ctypes.c_char_p),
+                          ("major", ctypes.c_uint), ("minor", ctypes.c_uint)]
+
+          assert platform.machine() == "x86_64", platform.machine()
+          plugin = ctypes.CDLL(sys.argv[1])
+          plugin.OfxGetPlugin.restype = ctypes.POINTER(OfxPlugin)
+          assert plugin.OfxGetNumberOfPlugins() == 1
+          effect = plugin.OfxGetPlugin(0).contents
+          assert effect.identifier == b"io.github.hocide.stabilis", effect.identifier
+          print(f"loaded {effect.identifier.decode()} {effect.major}.{effect.minor} on {platform.machine()}")
+          PYTHON
+      - name: Render one frame with it, outside Resolve
+        run: |
+          if ! swift -e 'import Foundation; import Metal; exit(MTLCreateSystemDefaultDevice() == nil ? 1 : 0)'; then
+            echo "::notice::This machine has no Metal device: the x86_64 plugin was loaded, but it did not render."
+            exit 0
+          fi
+          ofx/harness/build.sh
+          echo "not a video" > "$RUNNER_TEMP/clip.mp4"
+          build/harness "$RUNNER_TEMP/package/Stabilis.pkg/Payload/Contents/MacOS/Stabilis.ofx" "$RUNNER_TEMP/clip.mp4" 0

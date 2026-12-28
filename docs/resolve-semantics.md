@@ -1,0 +1,129 @@
+# What DaVinci Resolve passes to an OpenFX plugin
+
+These are measurements, not documentation from Blackmagic Design. They may help anyone who writes an OpenFX plugin for Resolve, above all a plugin that needs to know which frame of which file it is working on.
+
+**How it was measured.** A probe plugin (`ofx/probe`) logged every property Resolve passed to it. The clips were synthetic: every frame carries its own number as a barcode (`tools/gen-test-clips`), so the probe could read from the picture which frame it had really been given. The log is `~/Library/Logs/Stabilis/probe.jsonl`, and `eval/probe_report.py` summarizes it. [probe-testing.md](probe-testing.md) explains how to repeat the measurements.
+
+**Where it was measured.** Unless a section says otherwise: DaVinci Resolve Studio 21.1.0 (build 14), macOS 27.0.1, Apple M3 Ultra, 19 and 20 October 2026. The timeline was UHD 3840×2160 at 25 fps, rendered on the Deliver page to ProRes 422 Proxy. The free edition, the Mac App Store edition, Windows, Linux and Intel Macs were not measured.
+
+## Summary
+
+| | Edit and Color pages | Fusion page |
+|---|---|---|
+| File frame | `SrcFrame`, exact for effects on clips (see the [exception](#srcframe-is-not-always-a-file-frame)) | OFX time minus the start of the Source clip's frame range |
+| Source file | `SrcFilePath`, at render | `SrcFilePath`, at render only |
+| Picture | timeline size, after the Inspector transform | the source's own size, before the Inspector |
+| The clip's in and out points | not available | not passed, but expressions can link them to parameters |
+| Page name | not passed | not passed |
+
+The short names stand for `OfxImageEffectPropSrcFrame` and `OfxImageEffectPropSrcFilePath`, two of the properties Resolve adds to OpenFX. The page name would be `OfxImageEffectPropResolvePage` in the inArgs of `kOfxActionCreateInstance`, but those inArgs were NULL on every page.
+
+## The host
+
+These values are the same on all pages.
+
+| Host property | Value |
+|---|---|
+| Name, version | `DaVinciResolve`, 21.1.0.14 |
+| Multi-resolution | 0: the input and output images of an effect always have the same size |
+| Tiles | 0 |
+| Access to other frames of the clip | 1 |
+| Contexts | filter, general, transition, generator |
+| Bit depths | float, short, byte |
+| GPU | Metal yes, OpenCL no, CUDA no |
+
+At startup Resolve runs Load → Describe → Unload for every plugin and stores the result in `OFXPluginCacheV2.xml`. A new version of the binary is loaded only after Resolve is restarted.
+
+At render Resolve passed no value for the sequential and interactive render status or for draft quality. A plugin therefore cannot tell the viewer from a Deliver render.
+
+## Fusion page (19 October 2026)
+
+| Case | Picture | OFX time | Compared with the barcode |
+|---|---|---|---|
+| UHD 25p on a 25p timeline | 3840×2160, render scale 1 | 0…499 | barcode = time (500 of 500) |
+| UHD 50p on a 25p timeline | 3840×2160 | 0, 2, 4 … 998 | barcode = time (500 of 500) |
+| UHD 23.976p on a 25p timeline | 3840×2160 | 0…478 (479 source frames for 500 timeline frames) | barcode = time (480 of 480 renders; the first frame was rendered twice) |
+| UHD 25p with start timecode 10:00:00:00 | 3840×2160 | 0…499 | barcode = time: the timecode has no effect |
+| HD 1920×1080 on a UHD timeline | **1920×1080** | 0…499 | barcode = time |
+| UHD 25p trimmed to file frames 100–298 | 3840×2160 | 0…198 | **barcode = time + 100** |
+| UHD 25p, Metal variant of the probe | Metal buffers (`MetalEnabled` = 1) | 0…499 | rendered file: 500 of 500 frames correct |
+
+1. **Time on the Fusion page** is a frame number in units of the source, counted from the clip's in-point on the timeline, not from the start of the file. File frame = OFX time − `GlobalIn` of the MediaIn tool. For a clip that starts at file frame 100, MediaIn has `GlobalIn` = −100 (and `ClipTimeStart` = −100), and the composition's render range is 0…198.
+   - **A plugin can work out this offset without a script.** At render, `kOfxImageEffectPropFrameRange` of the Source clip is `GlobalIn…GlobalOut+1`: −100…776 for a clip from frame 100 and −300…576 for a clip from frame 300, both of an 876-frame file. File frame = time − start of that range (measured 20 October 2026).
+   - During `CreateInstance` the range is −2·10⁹, which means "unknown". Fusion reports no frame range for the effect instance or for the Output clip. `EffectDuration` was 877, the length of the file plus 1.
+2. **Resolve's extra properties are mostly missing.** There is no page name and no `SrcFrame`. `SrcFilePath` is empty when the instance is created; at render it is there and names the right file.
+3. **Resolution:** the picture has the source's native resolution, whatever the timeline resolution is.
+4. **Metal:** a plugin that declares Metal support gets GPU buffers and Resolve's command queue. Copying on that queue works, without waiting for it and without releasing it.
+5. **Number of renders:** the first frame is sometimes rendered twice, and the Metal variant rendered some frames several times (509 renders for 500 frames). Rendering has to be deterministic, with no state carried from frame to frame.
+6. **From a script,** `comp.AddTool("ofx.<identifier>")`, `ConnectInput("Source", MediaIn1)`, `MediaOut1.ConnectInput("Input", …)` and `SetInput("<parameter>", …)` work. The names of the inputs are the names of the OFX clips and parameters.
+7. **Expressions** (`Input.SetExpression`) work on an OFX parameter only if the parameter is animatable (`kOfxParamPropAnimates` = 1). On any other parameter the call silently does nothing. Expressions can use `comp.RenderStart` and `comp.RenderEnd`: `comp.RenderStart − MediaIn1.GlobalIn` and `comp.RenderEnd − MediaIn1.GlobalIn` are the file frames of the clip's first and last frame (100 and 298 for a clip of frames 100–298).
+8. **Do not build a composition from a script under `comp.Lock()`.** It is visible on the Fusion page, but Deliver and the viewer on the Edit page skip it and show the untouched source: changes made while the composition is locked do not reach the timeline. Without `Lock()`, and with MediaOut connected last, the render is correct. Any later change to the graph, such as reconnecting MediaOut, repairs a composition that was broken this way.
+9. **`AudioDisplay` tools** ("Left", "Right") are added by Resolve itself when a composition is opened on the Fusion page. A script must not mistake them for tools of the user.
+10. **Frame-by-frame check.** A clip of file frames 300–599 got its composition from a script, was rendered on the Deliver page without opening the Fusion page, and was compared with `stabilis render --start 300 --count 300`.
+    - At offset 0 the luma PSNR is 40.2 dB; one frame earlier or later it is 28–31 dB. Phase correlation finds a picture offset of 0.00 px.
+    - The same part without any effect, Resolve against ffmpeg, gives 40.6 dB (Y), 45.6 dB (U) and 48.9 dB (V). The plugin against the command-line renderer gives 40.6, 45.5 and 48.7 dB.
+    - So the whole difference comes from decoding and encoding in Resolve and in ffmpeg, not from the plugin.
+11. **On a vertical timeline** (1080×1920, 28 December 2026, Resolve Studio 21.2.2) a UHD clip still reaches the plugin as 3840×2160, and the timeline shows it stabilized. This was looked at in the picture of the timeline, not compared frame by frame.
+
+**What Stabilis does with this**
+
+- **Frame:** on the Fusion page the plugin computes the file frame itself from the Source clip's range. The parameter `frame_offset` is only a manual correction (0 by default).
+- **Crop range:** the script "Stabilis - Stabilize Selected" links the parameters `range_start` and `range_end` to the clip's in and out points with the expressions above, so the crop is chosen for the part that is on the timeline.
+
+## Edit and Color pages (20 October 2026)
+
+**How:** the probe on the barcode clips, and Stabilis on a real UHD 25p clip of 876 frames, on a UHD timeline and on HD and vertical copies of it. The effects were added by hand, because the scripting API could not add an OFX effect to a clip or a node on the Color page. Rendered on the Deliver page.
+
+| Case | Result |
+|---|---|
+| Clip trimmed to start at frame 100 | `SrcFrame` = the barcode |
+| UHD 50p on a 25p timeline | `SrcFrame` = the barcode; OFX time is 100 to 248 frames behind it |
+| UHD 23.976p on a 25p timeline | `SrcFrame` = the barcode; OFX time runs up to 11 frames ahead of it |
+| Start timecode 10:00:00:00 | `SrcFrame` = the barcode |
+| Speed 50% | `SrcFrame` = the barcode (every frame twice); OFX time runs up to 99 frames ahead of it |
+| HD on a UHD timeline | 3840×2160 picture: the whole source frame scaled to the timeline |
+| Zoom 1.2 and a position offset in the Inspector (Edit and Color) | the picture arrives after the transform: the corners are cut off and the barcode cannot be read |
+| Thumbnails | 288×162 with render scale 0.075, 208×117 with 0.054, 143×81 with 0.0372/0.0375, 92×46 with 0.024/0.021: the horizontal and vertical scale can differ |
+| Stabilis on the real clip, UHD timeline | frame for frame the same as `stabilis render` with the crop chosen for the whole file: luma PSNR 40.2 dB at offset 0, 28–31 dB at ±1 frame |
+| The same timeline in HD 1920×1080 | works; the picture matches the command-line render scaled to HD (33 dB) |
+| The same timeline in vertical 1080×1920 | the Stabilis engine refuses it, because the timeline must have the clip's aspect ratio, and the picture is not stabilized |
+
+1. **For an effect on a clip, `SrcFrame` is the exact file frame,** also with another frame rate, a start timecode or a speed change. OFX time is not. Two exceptions were seen: some timeline items pass a timeline frame ([below](#srcframe-is-not-always-a-file-frame)), and one 208×117 thumbnail showed file frame 0 while `SrcFrame` was 100, the clip's in-point.
+2. **The page can be recognized by `SrcFrame`:** it is there on Edit and Color and missing on Fusion. Resolve 21.1 does not pass the page name.
+3. **`SrcFilePath`:** an effect on a clip has it at render. The previews that Resolve makes while an effect is dragged over the timeline do not, and neither does an effect on a compound clip (measured on 28 December 2026 in Resolve Studio 21.2.2: `SrcFrame` counts the frames of the compound clip and the path is empty). The two cases look the same to a plugin, so Stabilis shows its strip there only when **Show clip info on the picture** is on. The path is byte for byte the clip's "File Path" property in the Media Pool, also with non-ASCII letters, so a script can match the two.
+4. **Geometry:** the effect gets a picture of the timeline's size, after the Inspector transform, and is not told what the transform was. Stabilis assumes the whole source frame, scaled uniformly, and can check only the aspect ratio (tolerance 1%).
+5. **The clip's in and out points are not available.** The range of the Source and Output clips is the whole file (0…875 for 876 frames), and `EffectDuration` is the length of the file.
+
+**What Stabilis does with this**
+
+- The usual way to use Stabilis is as an effect on the clip on the Edit page. A punch-in belongs on an Adjustment Clip above the clip, because that is applied after the effect.
+- A workflow integration or a menu script (both need Resolve Studio) writes down which file frames are on the timeline, and the engine chooses the crop for those frames. Without them the crop is chosen for the whole file, unless the user enters the range by hand. The Fusion page with the script is the other way to get a crop for just the part that is used.
+
+### SrcFrame is not always a file frame
+
+The log of the Stabilis plugin (not of the probe) shows five effect instances for which `SrcFrame` was not a frame of the file. They were logged between 21 November and 6 December 2026 in Resolve Studio. The log does not name the exact version; it was between 21.1 and 21.2.
+
+| | Those instances | A normal effect on a clip |
+|---|---|---|
+| `SrcFilePath` | a real camera file of 264 frames | the clip's file |
+| `SrcFrame` | 90000…90087, the same as the OFX time | a frame of the file |
+| Range of the Source and Output clips | 0 to about 1.5 million | the whole file, here it would be 0…263 |
+| `EffectDuration` | about 1.5 million | the length of the file |
+
+At 25 fps, frame 90000 is timecode 01:00:00:00, the usual start of a timeline. So Resolve passed **the timeline frame** together with the path of a media file.
+
+The log does not say what kind of timeline item the effect was on. An Adjustment Clip would fit, because its length is not limited by a file, but this has not been confirmed.
+
+**This matters for a plugin that looks things up by frame number.** Checking only whether the frame is past the end of the file is not enough: on a timeline that starts at 00:00:00:00, or with a long file, a timeline frame can be a valid but wrong file frame. In all five instances the reported length gave it away: if the Source clip's range is far longer than the file, do not trust `SrcFrame`. Stabilis then leaves the picture as it is and shows its red strip. It does the same when `SrcFrame` is before the start of the file or more than about a second past its end.
+
+## Not measured yet
+
+- Which timeline items get a timeline frame in `SrcFrame`: Adjustment Clips, multicam clips, subclips, timeline-level nodes on the Color page.
+- Trimming a clip after its Fusion composition was made (whether the expressions and `GlobalIn` follow), slip and blade edits.
+- The order of an effect on the Edit page relative to the nodes on the Color page.
+- Proxies, optimized media, Timeline Proxy Mode, render scale during playback, background rendering, Quick Export.
+- The free edition and the Mac App Store edition of Resolve.
+
+## Practical note
+
+To restart Resolve from a script, call `resolve.Quit()` and then run `open -a "/Applications/DaVinci Resolve/DaVinci Resolve.app"`.

@@ -1,0 +1,202 @@
+{
+ "about": "SPDX-License-Identifier: GPL-3.0-or-later. Rules of ranges.json, checked for both writers: ranges.test.js (the integration) and resolve-scripts/test/test_update_ranges.py (the menu script).",
+ "now": "2026-12-28T10:00:00Z",
+ "cases": [
+  {
+   "name": "a new file on an empty list",
+   "files": {},
+   "current": {"key": "p1/t1", "timeline": "Edit", "project": "Film", "files": {
+    "/v/C0001.MP4": {"ranges": [[300, 599]], "frames": 876}
+   }},
+   "expected": {
+    "/v/C0001.MP4": {"ranges": [[300, 599]], "frames": 876, "timelines": {
+     "p1/t1": {"ranges": [[300, 599]], "timeline": "Edit", "project": "Film", "seen": "2026-12-28T10:00:00Z"}
+    }}
+   }
+  },
+  {
+   "name": "nothing changed: the same content, also when seen earlier today",
+   "files": {
+    "/v/C0001.MP4": {"ranges": [[300, 599]], "frames": 876, "timelines": {
+     "p1/t1": {"ranges": [[300, 599]], "timeline": "Edit", "project": "Film", "seen": "2026-12-28T00:00:01Z"}
+    }}
+   },
+   "current": {"key": "p1/t1", "timeline": "Edit", "project": "Film", "files": {
+    "/v/C0001.MP4": {"ranges": [[300, 599]], "frames": 876}
+   }},
+   "expected": {
+    "/v/C0001.MP4": {"ranges": [[300, 599]], "frames": 876, "timelines": {
+     "p1/t1": {"ranges": [[300, 599]], "timeline": "Edit", "project": "Film", "seen": "2026-12-28T00:00:01Z"}
+    }}
+   }
+  },
+  {
+   "name": "the time is refreshed on another day, for the current timeline only",
+   "files": {
+    "/v/C0001.MP4": {"ranges": [[0, 99], [300, 599]], "frames": 876, "timelines": {
+     "p1/t1": {"ranges": [[300, 599]], "timeline": "Edit", "project": "Film", "seen": "2026-12-27T23:59:59Z"},
+     "p1/t2": {"ranges": [[0, 99]], "timeline": "Teaser", "project": "Film", "seen": "2026-12-01T10:00:00Z"}
+    }}
+   },
+   "current": {"key": "p1/t1", "timeline": "Edit", "project": "Film", "files": {
+    "/v/C0001.MP4": {"ranges": [[300, 599]], "frames": 876}
+   }},
+   "expected": {
+    "/v/C0001.MP4": {"ranges": [[0, 99], [300, 599]], "frames": 876, "timelines": {
+     "p1/t1": {"ranges": [[300, 599]], "timeline": "Edit", "project": "Film", "seen": "2026-12-28T10:00:00Z"},
+     "p1/t2": {"ranges": [[0, 99]], "timeline": "Teaser", "project": "Film", "seen": "2026-12-01T10:00:00Z"}
+    }}
+   }
+  },
+  {
+   "name": "another timeline adds its pieces instead of replacing the others",
+   "files": {
+    "/v/C0001.MP4": {"ranges": [[300, 599]], "frames": 876, "timelines": {
+     "p1/t1": {"ranges": [[300, 599]], "timeline": "Edit", "project": "Film", "seen": "2026-12-20T10:00:00Z"}
+    }}
+   },
+   "current": {"key": "p2/t9", "timeline": "Reel", "project": "Social", "files": {
+    "/v/C0001.MP4": {"ranges": [[100, 199], [550, 649]], "frames": 876}
+   }},
+   "expected": {
+    "/v/C0001.MP4": {"ranges": [[100, 199], [300, 649]], "frames": 876, "timelines": {
+     "p1/t1": {"ranges": [[300, 599]], "timeline": "Edit", "project": "Film", "seen": "2026-12-20T10:00:00Z"},
+     "p2/t9": {"ranges": [[100, 199], [550, 649]], "timeline": "Reel", "project": "Social", "seen": "2026-12-28T10:00:00Z"}
+    }}
+   }
+  },
+  {
+   "name": "another timeline with the uncut recording is left out",
+   "files": {
+    "/v/C0001.MP4": {"ranges": [[0, 875]], "frames": 876, "timelines": {
+     "p1/sync": {"ranges": [[0, 875]], "timeline": "Selects", "project": "Film", "seen": "2026-12-28T09:00:00Z"}
+    }}
+   },
+   "current": {"key": "p1/t1", "timeline": "Edit", "project": "Film", "files": {
+    "/v/C0001.MP4": {"ranges": [[300, 599]], "frames": 876}
+   }},
+   "expected": {
+    "/v/C0001.MP4": {"ranges": [[300, 599]], "frames": 876, "timelines": {
+     "p1/sync": {"ranges": [[0, 875]], "timeline": "Selects", "project": "Film", "seen": "2026-12-28T09:00:00Z"},
+     "p1/t1": {"ranges": [[300, 599]], "timeline": "Edit", "project": "Film", "seen": "2026-12-28T10:00:00Z"}
+    }}
+   }
+  },
+  {
+   "name": "the uncut recording counts on its own timeline; exactly 3/4 of a file is not too much",
+   "files": {
+    "/v/C0001.MP4": {"ranges": [[0, 299]], "frames": 400, "timelines": {
+     "p1/t1": {"ranges": [[0, 299]], "timeline": "Edit", "project": "Film", "seen": "2026-12-28T09:00:00Z"}
+    }}
+   },
+   "current": {"key": "p1/sync", "timeline": "Selects", "project": "Film", "files": {
+    "/v/C0001.MP4": {"ranges": [[90, 399]], "frames": 400}
+   }},
+   "expected": {
+    "/v/C0001.MP4": {"ranges": [[0, 399]], "frames": 400, "timelines": {
+     "p1/t1": {"ranges": [[0, 299]], "timeline": "Edit", "project": "Film", "seen": "2026-12-28T09:00:00Z"},
+     "p1/sync": {"ranges": [[90, 399]], "timeline": "Selects", "project": "Film", "seen": "2026-12-28T10:00:00Z"}
+    }}
+   }
+  },
+  {
+   "name": "the uncut recording counts when no other timeline is left",
+   "files": {
+    "/v/C0001.MP4": {"ranges": [[300, 599]], "frames": 876, "timelines": {
+     "p1/sync": {"ranges": [[0, 875]], "timeline": "Selects", "project": "Film", "seen": "2026-12-28T09:00:00Z"},
+     "p1/t1": {"ranges": [[300, 599]], "timeline": "Edit", "project": "Film", "seen": "2026-12-28T09:00:00Z"}
+    }}
+   },
+   "current": {"key": "p1/t1", "timeline": "Edit", "project": "Film", "files": {}},
+   "expected": {
+    "/v/C0001.MP4": {"ranges": [[0, 875]], "frames": 876, "timelines": {
+     "p1/sync": {"ranges": [[0, 875]], "timeline": "Selects", "project": "Film", "seen": "2026-12-28T09:00:00Z"}
+    }}
+   }
+  },
+  {
+   "name": "without a usable length every timeline counts",
+   "files": {
+    "/v/C0001.MP4": {"ranges": [[0, 875]], "frames": 0, "timelines": {
+     "p1/sync": {"ranges": [[0, 875]], "timeline": "Selects", "project": "Film", "seen": "2026-12-28T09:00:00Z"}
+    }},
+    "/v/C0002.MP4": {"ranges": [[1000, 1199]], "frames": 200, "timelines": {
+     "p1/sync": {"ranges": [[1000, 1199]], "timeline": "Selects", "project": "Film", "seen": "2026-12-28T09:00:00Z"}
+    }}
+   },
+   "current": {"key": "p1/t1", "timeline": "Edit", "project": "Film", "files": {
+    "/v/C0001.MP4": {"ranges": [[300, 599]], "frames": 0},
+    "/v/C0002.MP4": {"ranges": [[1100, 1299]], "frames": 150}
+   }},
+   "expected": {
+    "/v/C0001.MP4": {"ranges": [[0, 875]], "frames": 0, "timelines": {
+     "p1/sync": {"ranges": [[0, 875]], "timeline": "Selects", "project": "Film", "seen": "2026-12-28T09:00:00Z"},
+     "p1/t1": {"ranges": [[300, 599]], "timeline": "Edit", "project": "Film", "seen": "2026-12-28T10:00:00Z"}
+    }},
+    "/v/C0002.MP4": {"ranges": [[1000, 1299]], "frames": 200, "timelines": {
+     "p1/sync": {"ranges": [[1000, 1199]], "timeline": "Selects", "project": "Film", "seen": "2026-12-28T09:00:00Z"},
+     "p1/t1": {"ranges": [[1100, 1299]], "timeline": "Edit", "project": "Film", "seen": "2026-12-28T10:00:00Z"}
+    }}
+   }
+  },
+  {
+   "name": "a file removed from the current timeline loses that timeline, and its entry when no other is left",
+   "files": {
+    "/v/C0001.MP4": {"ranges": [[300, 599]], "frames": 876, "timelines": {
+     "p1/t1": {"ranges": [[300, 599]], "timeline": "Edit", "project": "Film", "seen": "2026-12-28T09:00:00Z"}
+    }},
+    "/v/C0002.MXF": {"ranges": [[0, 49], [100, 149]], "frames": 500, "timelines": {
+     "p1/t1": {"ranges": [[0, 49]], "timeline": "Edit", "project": "Film", "seen": "2026-12-28T09:00:00Z"},
+     "p1/t2": {"ranges": [[100, 149]], "timeline": "Teaser", "project": "Film", "seen": "2026-12-20T10:00:00Z"}
+    }}
+   },
+   "current": {"key": "p1/t1", "timeline": "Edit", "project": "Film", "files": {}},
+   "expected": {
+    "/v/C0002.MXF": {"ranges": [[100, 149]], "frames": 500, "timelines": {
+     "p1/t2": {"ranges": [[100, 149]], "timeline": "Teaser", "project": "Film", "seen": "2026-12-20T10:00:00Z"}
+    }}
+   }
+  },
+  {
+   "name": "a timeline not seen for 90 days is dropped, the current one never",
+   "files": {
+    "/v/C0001.MP4": {"ranges": [[0, 49], [100, 149], [200, 249]], "frames": 876, "timelines": {
+     "p1/t1": {"ranges": [[0, 49]], "timeline": "Edit", "project": "Film", "seen": "2026-06-01T10:00:00Z"},
+     "p1/t2": {"ranges": [[100, 149]], "timeline": "Old", "project": "Film", "seen": "2026-09-29T09:59:59Z"},
+     "p1/t3": {"ranges": [[200, 249]], "timeline": "Recent", "project": "Film", "seen": "2026-09-29T10:00:00Z"}
+    }},
+    "/v/C0002.MP4": {"ranges": [[0, 49]], "frames": 876, "timelines": {
+     "p1/t2": {"ranges": [[0, 49]], "timeline": "Old", "project": "Film", "seen": "2026-09-29T09:59:59Z"}
+    }}
+   },
+   "current": {"key": "p1/t1", "timeline": "Edit", "project": "Film", "files": {
+    "/v/C0001.MP4": {"ranges": [[0, 49]], "frames": 876}
+   }},
+   "expected": {
+    "/v/C0001.MP4": {"ranges": [[0, 49], [200, 249]], "frames": 876, "timelines": {
+     "p1/t1": {"ranges": [[0, 49]], "timeline": "Edit", "project": "Film", "seen": "2026-12-28T10:00:00Z"},
+     "p1/t3": {"ranges": [[200, 249]], "timeline": "Recent", "project": "Film", "seen": "2026-09-29T10:00:00Z"}
+    }}
+   }
+  },
+  {
+   "name": "entries from before 0.2: replaced when the file is seen, kept for 90 days otherwise, only .mp4 and .mxf",
+   "files": {
+    "/v/C0001.MP4": {"ranges": [[0, 875]], "timeline": "Edit", "project": "Film", "updated": "2026-12-20T10:51:34.203Z"},
+    "/v/C0002.MP4": {"ranges": [[5, 9]], "timeline": "Other", "project": "Film", "updated": "2026-12-20T10:51:34.203Z"},
+    "/v/C0003.MP4": {"ranges": [[5, 9]], "timeline": "Other", "project": "Film", "updated": "2026-09-01T10:51:34"},
+    "/v/C0004.MP4": {"ranges": [[5, 9]]},
+    "/v/test.mov": {"ranges": [[5, 9]], "timeline": "Other", "project": "Film", "updated": "2026-12-20T10:51:34.203Z"}
+   },
+   "current": {"key": "p1/t1", "timeline": "Edit", "project": "Film", "files": {
+    "/v/C0001.MP4": {"ranges": [[300, 599]], "frames": 876}
+   }},
+   "expected": {
+    "/v/C0001.MP4": {"ranges": [[300, 599]], "frames": 876, "timelines": {
+     "p1/t1": {"ranges": [[300, 599]], "timeline": "Edit", "project": "Film", "seen": "2026-12-28T10:00:00Z"}
+    }},
+    "/v/C0002.MP4": {"ranges": [[5, 9]], "timeline": "Other", "project": "Film", "updated": "2026-12-20T10:51:34.203Z"}
+   }
+  }
+ ]
+}

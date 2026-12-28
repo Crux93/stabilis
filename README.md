@@ -1,0 +1,114 @@
+# Stabilis
+
+**Free video stabilization for DaVinci Resolve on the Mac. It uses the gyro data that Sony cameras save in their clips.**
+
+Many Sony cameras record how they moved: the gyro, the position of the sensor, the part of the sensor that was read, and the lens. Stabilis reads this data straight from your original file and steadies the picture inside Resolve. There is nothing to export and nothing to track.
+
+![Chart: the picture of a handheld clip jumps up and down by hundreds of pixels; with Stabilis it follows a smooth curve](docs/movement.svg)
+
+### [Download the latest version](https://github.com/Hocide/stabilis/releases/latest) · [Guide](docs/guide.md) · [Report a problem](https://github.com/Hocide/stabilis/issues/new/choose)
+
+> Stabilis is young. It was tested with three cameras, on one Mac. Please try it on copies of your projects first, and [tell us how it works with your camera](https://github.com/Hocide/stabilis/issues/new?template=camera-report.yml).
+
+## What it does
+
+- **Steadies shake and roll** with one setting that matters: Smoothing.
+- **Corrects rolling shutter** along the way, because it knows when each row of the picture was read.
+- **Keeps one crop for the whole clip.** The picture does not zoom in and out while it plays. You set the largest crop you accept. Where that is not enough, smoothing is reduced for that moment only.
+- **Crops for the part you use.** In Resolve Studio it looks at which parts of a file are on the timeline, so a bump before the first cut does not cost you picture.
+- **Works on the Edit, Color and Fusion pages**, on the GPU.
+- **Tells you when it cannot work.** A red strip on the picture says why, instead of a clip that quietly stays shaky.
+- **Stays on your Mac.** Stabilis does not connect to the internet.
+
+## What you need
+
+- A Mac with Apple silicon and macOS 15 or newer, because Resolve 21.1 needs it. There is code for Intel Macs, but nobody has run it yet.
+- DaVinci Resolve **21.1 or newer** from the [Blackmagic Design website](https://www.blackmagicdesign.com/products/davinciresolve). Stabilis was tested in Resolve **Studio**. The free edition should run the effect, but not the add-ons that find the used parts of a clip, and it is untested. The Mac App Store edition is untested too.
+- **Original files** from the camera. Proxies and converted copies have no gyro data.
+
+There is no version for Windows or Linux.
+
+## Install
+
+1. Download `Stabilis-….pkg` from the [latest release](https://github.com/Hocide/stabilis/releases/latest).
+2. Quit DaVinci Resolve and open the file.
+3. **If macOS says that it cannot check the file**, click **Done**. Open **System Settings > Privacy & Security**, scroll down to the message about Stabilis and click **Open Anyway**. macOS asks because the installer has no paid Apple signature. The release page shows a checksum, so you can [check your download](docs/guide.md#check-the-download).
+4. Follow the installer and start Resolve.
+
+[How to uninstall](docs/guide.md#uninstall)
+
+## Use
+
+1. **Resolve Studio only:** choose **Workspace > Workflow Integrations > Stabilis**, once after every start of Resolve. You can close its window; it keeps working.
+2. On the **Edit** page open **Effects > Open FX > Filters** and drag **Stabilis** onto a clip. On the Color page, add it as a node.
+3. Play the clip. If you want it steadier, raise **Smoothing** in the Inspector.
+
+Three rules keep the result right:
+
+- **Do not zoom or move the same clip in the Inspector.** Resolve does that before the effect sees the picture. Put an Adjustment Clip above it and zoom there.
+- **The timeline must have the shape of the clip**, for example 16:9. The resolution does not matter. For vertical timelines there is [a way through Fusion](docs/guide.md#vertical-timelines-and-punch-ins-the-fusion-way).
+- **Put the effect on the camera clip itself.** On a compound clip it does nothing, without a warning.
+
+| Setting | What it does | Default |
+|---|---|---|
+| Smoothing (s) | How long the movement is averaged over. Higher is steadier and may need more crop | 0.5 |
+| Max zoom | The largest crop you accept: 1.3 means 30% | 1.3 |
+| Lens focal length (mm) | Only for lenses that do not report it, such as manual lenses | 0 |
+| Show clip info on the picture | Shows camera, lens, SteadyShot mode and the chosen zoom | off |
+
+The [guide](docs/guide.md) explains everything else.
+
+## Cameras
+
+| Camera | SteadyShot | What was tested |
+|---|---|---|
+| ZV-E1 | Dynamic Active | in Resolve, and measured |
+| ZV-E1 | Standard | measured on one short clip |
+| A7S III | Active | in Resolve, and measured |
+| A7S III | Standard | measured on one clip with a manual lens |
+| A7C II | Active | measured on one clip |
+
+Other Sony cameras that record gyro data should open, but **nobody has tested them**. Gyroflow's [camera list](https://docs.gyroflow.xyz/app/getting-started/supported-cameras/sony) is a good guide to which ones do. Your [camera report](https://github.com/Hocide/stabilis/issues/new?template=camera-report.yml) helps, also when everything works.
+
+**These clips cannot be stabilized this way,** because the camera leaves the gyro data out:
+
+- S&Q (slow and quick motion), seen on the A7S III,
+- 4K at 100p (seen on the A7S III) and 120p (according to Gyroflow),
+- all clips from older cameras. Gyroflow lists the A7R IV, A9 II, A6500 and A6600.
+
+Clips that are marked as rotated (vertical video) are not supported yet.
+
+**Tip for filming:** if your lens has its own optical stabilization (OSS), switch it off. Some lenses do not record what they did, and then the data does not match the picture.
+
+## How well does it work?
+
+Five clips, one of them measured in two parts. They were rendered with version 0.2.0 and the default settings. The numbers are pixels of the 4K original. The chart at the top shows the third row.
+
+| Shot | Crop | Shake | Jitter between frames |
+|---|---|---|---|
+| A7S III, Active, 16–25 mm, calm | 1.06 | 1.0 → 0.5 px | 0.6 → 0.2 px |
+| A7S III, Active, 16–25 mm, strong shake | 1.30 (limit) | 35 → 19 px | 10 → 4 px |
+| A7S III, Active, 35 mm | 1.30 (limit) | 20 → 5 px | 7 → 1 px |
+| A7C II, Active, 85 mm, very strong shake | 1.30 (limit) | 39 → 18 px | 15 → 4 px |
+| ZV-E1, Dynamic Active, zoom moved while filming | 1.30 (limit) | 31 → 9 px | 20 → 12 px |
+| ZV-E1, Dynamic Active, later in the same clip | 1.17 | 19 → 5 px | 8 → 4 px |
+
+Shake is movement faster than once per second, and a crop does not count. These are our own measurements; [how it works](docs/how-it-works.md#measured-accuracy) describes the method and what did not work. Stabilis corrects how the camera turned. It cannot undo motion blur or the bobbing of your steps.
+
+## Problems
+
+Read the red strip first: it names the cause. Then look at [the guide](docs/guide.md#when-something-does-not-work). If that does not help, [open an issue](https://github.com/Hocide/stabilis/issues/new/choose) and attach the log from `~/Library/Logs/Stabilis`.
+
+## For developers
+
+The engine is written in Rust, the plugin in C++ and Metal. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and test it, and [docs/how-it-works.md](docs/how-it-works.md) explains the method. There is also a command-line renderer.
+
+## License and credits
+
+Stabilis is free software under the [GNU GPL, version 3 or later](LICENSE). It comes without any warranty.
+
+- The camera model follows the Sony support in [Gyroflow](https://github.com/gyroflow/gyroflow) (GPL-3.0), and parts of the code are derived from it. If you need more cameras, more formats or Windows, try Gyroflow.
+- The gyro data is read with [telemetry-parser](https://github.com/AdrianEddy/telemetry-parser) by Adrian, who also writes Gyroflow.
+- The plugin uses the [OpenFX](https://openeffects.org) headers.
+
+Stabilis is not affiliated with or endorsed by Sony or Blackmagic Design. Sony and SteadyShot are trademarks of Sony Group Corporation. DaVinci Resolve is a trademark of Blackmagic Design.

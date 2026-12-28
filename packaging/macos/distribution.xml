@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<installer-gui-script minSpecVersion="2">
+    <title>Stabilis @VERSION@</title>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+    <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <allowed-os-versions>
+        <os-version min="14.0"/>
+    </allowed-os-versions>
+    <installation-check script="checkResolve()"/>
+    <script><![CDATA[
+// Warns when DaVinci Resolve is missing or too old, but never stops the installation:
+// Resolve may be in another folder, and an error in here must not matter either.
+function checkResolve() {
+    try {
+        var plist = '/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/Info.plist';
+        if (!system.files.fileExistsAtPath(plist)) {
+            my.result.title = 'DaVinci Resolve was not found';
+            my.result.message = 'Stabilis needs DaVinci Resolve 21.1 or newer from the Blackmagic Design website. ' +
+                'The installer did not find it in the Applications folder. You can install Stabilis anyway.';
+            my.result.type = 'Warn';
+            return false;
+        }
+        var version = String(system.files.plistAtPath(plist).CFBundleShortVersionString);
+        if (/^[0-9]+([.][0-9]+)*$/.test(version) && system.compareVersions(version, '21.1') < 0) {
+            my.result.title = 'DaVinci Resolve is too old';
+            my.result.message = 'Stabilis needs DaVinci Resolve 21.1 or newer. This Mac has version ' + version +
+                '. You can install Stabilis now and update DaVinci Resolve later.';
+            my.result.type = 'Warn';
+            return false;
+        }
+    } catch (e) {
+    }
+    return true;
+}
+]]></script>
+    <choices-outline>
+        <line choice="default">
+            <line choice="io.github.hocide.stabilis.pkg"/>
+        </line>
+    </choices-outline>
+    <choice id="default"/>
+    <choice id="io.github.hocide.stabilis.pkg" visible="false">
+        <pkg-ref id="io.github.hocide.stabilis.pkg"/>
+    </choice>
+    <pkg-ref id="io.github.hocide.stabilis.pkg">
+        <must-close>
+            <app id="com.blackmagic-design.DaVinciResolve"/>
+            <!-- The Mac App Store editions: free and Studio -->
+            <app id="com.blackmagic-design.DaVinciResolveLite"/>
+            <app id="com.blackmagic-design.DaVinciResolveAppStore"/>
+        </must-close>
+    </pkg-ref>
+    <pkg-ref id="io.github.hocide.stabilis.pkg" version="@VERSION@" onConclusion="none">Stabilis.pkg</pkg-ref>
+</installer-gui-script>

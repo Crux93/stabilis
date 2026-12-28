@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A tag like v0.2.0 builds and tests the package and attaches it, with its
+# checksum, to a draft release. Check the draft and publish it by hand.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  version:
+    name: The tag matches the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME, but Cargo.toml says version $version"
+            exit 1
+          fi
+
+  build:
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  draft:
+    name: Draft release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer
+          path: dist
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          (cd dist && sha256sum --check "Stabilis-$version.pkg.sha256")
+          # The notes are this version's section of the changelog
+          awk -v version="$version" '
+            /^## / { found = index($0, version) > 0; next }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          printf '\n[How to install Stabilis](https://github.com/%s/blob/%s/docs/guide.md#install), also when macOS blocks the file.\n' \
+            "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> notes.md
+          printf '\nSHA-256 of the installer:\n\n```\n%s\n```\n' "$(cat "dist/Stabilis-$version.pkg.sha256")" >> notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Stabilis $version" --notes-file notes.md \
+            "dist/Stabilis-$version.pkg" "dist/Stabilis-$version.pkg.sha256"

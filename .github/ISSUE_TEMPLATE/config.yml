@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+blank_issues_enabled: true
+contact_links:
+  - name: Guide
+    url: https://github.com/Hocide/stabilis/blob/main/docs/guide.md
+    about: Installation, use, clips that cannot work, and what the red strip means.

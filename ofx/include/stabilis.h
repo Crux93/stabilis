@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// C ABI of the Stabilis engine (crates/ffi). Keep in sync with crates/ffi/src/lib.rs.
+#pragma once
+
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define STABILIS_OK 0
+#define STABILIS_ERROR 1
+#define STABILIS_ERROR_FILE 2   // the source file cannot be read now; another try later may succeed
+#define STABILIS_ERROR_SHAPE 3  // the picture has another shape than the clip
+
+typedef struct StabilisClip StabilisClip;
+
+typedef struct StabilisParams {
+    double smoothing_s;   // Gaussian smoothing of the camera path, seconds
+    double max_zoom;      // largest crop allowed
+    double fps;           // frame rate the host reports; used only if the file records none
+    double video_width;   // recorded frame size, pixels
+    double video_height;
+    int first_frame;      // file frames (inclusive) the framing and crop are chosen for,
+    int last_frame;       // usually the clip's in/out; negative = start/end of the file.
+                          // Both negative: the timeline ranges file decides (whole file if absent)
+    double focal_length_mm;  // focal length for a lens that records none (no electronic contacts);
+                             // 0 = none. A focal length recorded in the file always wins
+} StabilisParams;
+
+const char* stabilis_version(void);
+
+// Message of the last failed call on this thread, a sentence for the user
+// (valid until the next call on it), and its status code.
+const char* stabilis_last_error(void);
+int stabilis_last_error_code(void);
+
+// Opens (or takes from the cache) a clip and its stabilized path. NULL on failure.
+const StabilisClip* stabilis_open(const char* path, const StabilisParams* params);
+void stabilis_close(const StabilisClip* clip);
+
+int stabilis_frame_count(const StabilisClip* clip);
+double stabilis_zoom(const StabilisClip* clip);
+// Frame rate the path was planned with: the file's own when it records one.
+double stabilis_fps(const StabilisClip* clip);
+
+// What Stabilis knows about the clip and chose for it, a few lines of text for the user
+// (valid as long as the handle).
+const char* stabilis_describe(const StabilisClip* clip);
+
+// Version of the timeline ranges file in use (~/Library/Application Support/Stabilis/ranges.json,
+// written by the Stabilis workflow integration or script; 0 if there is none). A clip opened with
+// automatic ranges is out of date when this changes. A new version is taken over only when this
+// has not been called for about 2 s: call it for every rendered frame, so that a crop does not
+// change during a render (it can if single frames take longer than that).
+long long stabilis_ranges_stamp(void);
+// Number of file frames the crop was chosen for.
+int stabilis_analysis_frames(const StabilisClip* clip);
+
+// Warp map grid: cols × rows points including one ring beyond every edge. Grid
+// point (i, j) sits at output position (step·(i − 1) + step/2, step·(j − 1) + step/2),
+// continuous coordinates with y down and pixel centres at +0.5.
+int stabilis_grid(const StabilisClip* clip, int step, int* cols, int* rows);
+
+// For every grid point (row-major), the recorded-frame position to sample: two floats,
+// continuous coordinates, y down. `out` must hold 2·cols·rows floats. A frame before the
+// start or past the end of the clip gets the map of the first or last one.
+int stabilis_map(const StabilisClip* clip, int frame, int step, float* out, size_t len);
+
+#ifdef __cplusplus
+}
+#endif

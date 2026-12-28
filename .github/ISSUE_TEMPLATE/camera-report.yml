@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Camera report
+description: Tell us how Stabilis works with your camera, good or bad. Only a few cameras have been tested so far.
+title: "Camera report: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Good results are as useful as bad ones. This page is public, so leave out names of clients and projects.
+        To compare, play the same clip with the effect on and off.
+  - type: input
+    id: camera
+    attributes:
+      label: Camera model
+      placeholder: "ILCE-7CM2 (A7C II)"
+    validations:
+      required: true
+  - type: input
+    id: lens
+    attributes:
+      label: Lens
+      description: Add the focal length you used. If the lens has its own optical stabilization, say if it was on.
+      placeholder: "FE 20-70mm F4 G at 24 mm, no optical stabilization"
+    validations:
+      required: true
+  - type: dropdown
+    id: steadyshot
+    attributes:
+      label: SteadyShot mode
+      options:
+        - "Off"
+        - Standard
+        - Active
+        - Dynamic Active
+        - Other or not sure
+    validations:
+      required: true
+  - type: input
+    id: format
+    attributes:
+      label: Resolution, frame rate and format
+      placeholder: "4K 25p, XAVC S"
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result with the effect on
+      options:
+        - Steadier, and it looks right
+        - Steadier, but something looks wrong
+        - No visible difference
+        - Worse than without the effect
+        - A red strip
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: How did you hold and move the camera? If something looks wrong, say what and when. If there is a red strip, copy its text word for word.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Stabilis version
+      description: It is in the name of the installer file.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: input
+    id: resolve
+    attributes:
+      label: DaVinci Resolve version and edition
+      placeholder: "Studio 21.2.2"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and Mac
+      placeholder: "macOS 27.2, Mac Studio M2"
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        In Finder choose Go > Go to Folder and enter `~/Library/Logs/Stabilis`. Drag `stabilis.log` into this field.
+        The log holds the names of your video files, but not their folders. Look through the file before you post it.
+  - type: textarea
+    id: clip
+    attributes:
+      label: Link to a short clip
+      description: A clip of a few seconds helps us support your camera. It has to be the original file from the camera. Share only what may be public.

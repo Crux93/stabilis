@@ -1,0 +1,512 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Out-of-host test for the Stabilis OFX plugin: a minimal OpenFX host that
+// loads the bundle, renders one frame through the CPU path and through a real
+// Metal queue, and checks the geometry against the engine's exact map.
+//
+// The input is a "coordinate image" (R = column, G = row, rows going up), so
+// every output pixel holds the source position the plugin sampled. That is
+// compared with the position the engine computes for the same output pixel
+// centre (stabilis_map with a 1 px step), which checks the map interpolation,
+// the row flip and the render scale handling end to end. It renders at full
+// size, at half size, at a size scaled unequally in the two directions (as
+// Resolve's thumbnails are) and with padded rows.
+// Then the strips at the top of the picture: the clip info, and the red one for
+// a frame that is not in the file, a vertical timeline and a missing file.
+// For a clip the engine refuses (e.g. no gyro data) it checks only the red
+// strip. HARNESS_BANNER=DIR saves every strip there as NAME.ppm.
+//
+//   harness BUNDLE_BINARY CLIP FRAME [FOCAL_MM]
+
+#import <Metal/Metal.h>
+
+#include <dlfcn.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "ofxCore.h"
+#include "ofxGPURender.h"
+#include "ofxImageEffect.h"
+#include "resolve_ext.h"
+#include "stabilis.h"
+
+namespace {
+
+struct Prop {
+    std::vector<std::string> s;
+    std::vector<int> i;
+    std::vector<double> d;
+    std::vector<void*> p;
+};
+
+struct PropSet {
+    std::map<std::string, Prop> props;
+};
+
+PropSet* ps(OfxPropertySetHandle h) { return reinterpret_cast<PropSet*>(h); }
+
+template <class T>
+OfxStatus set_value(std::vector<T>& v, int index, const T& value) {
+    if (index < 0) return kOfxStatErrBadIndex;
+    if ((size_t)index >= v.size()) v.resize(index + 1);
+    v[index] = value;
+    return kOfxStatOK;
+}
+
+template <class T>
+OfxStatus get_value(const PropSet* set, const char* name, std::vector<T> Prop::*member, int index, T* out) {
+    auto it = set->props.find(name);
+    if (it == set->props.end()) return kOfxStatErrUnknown;
+    const auto& v = it->second.*member;
+    if (index < 0 || (size_t)index >= v.size()) return kOfxStatErrBadIndex;
+    *out = v[index];
+    return kOfxStatOK;
+}
+
+OfxStatus propSetPointer(OfxPropertySetHandle h, const char* n, int i, void* v) { return set_value(ps(h)->props[n].p, i, v); }
+OfxStatus propSetString(OfxPropertySetHandle h, const char* n, int i, const char* v) { return set_value(ps(h)->props[n].s, i, std::string(v ? v : "")); }
+OfxStatus propSetDouble(OfxPropertySetHandle h, const char* n, int i, double v) { return set_value(ps(h)->props[n].d, i, v); }
+OfxStatus propSetInt(OfxPropertySetHandle h, const char* n, int i, int v) { return set_value(ps(h)->props[n].i, i, v); }
+OfxStatus propSetPointerN(OfxPropertySetHandle h, const char* n, int c, void* const* v) { for (int i = 0; i < c; ++i) propSetPointer(h, n, i, v[i]); return kOfxStatOK; }
+OfxStatus propSetStringN(OfxPropertySetHandle h, const char* n, int c, const char* const* v) { for (int i = 0; i < c; ++i) propSetString(h, n, i, v[i]); return kOfxStatOK; }
+OfxStatus propSetDoubleN(OfxPropertySetHandle h, const char* n, int c, const double* v) { for (int i = 0; i < c; ++i) propSetDouble(h, n, i, v[i]); return kOfxStatOK; }
+OfxStatus propSetIntN(OfxPropertySetHandle h, const char* n, int c, const int* v) { for (int i = 0; i < c; ++i) propSetInt(h, n, i, v[i]); return kOfxStatOK; }
+OfxStatus propGetPointer(OfxPropertySetHandle h, const char* n, int i, void** v) { return get_value(ps(h), n, &Prop::p, i, v); }
+OfxStatus propGetString(OfxPropertySetHandle h, const char* n, int i, char** v) {
+    auto it = ps(h)->props.find(n);
+    if (it == ps(h)->props.end()) return kOfxStatErrUnknown;
+    if (i < 0 || (size_t)i >= it->second.s.size()) return kOfxStatErrBadIndex;
+    *v = const_cast<char*>(it->second.s[i].c_str());
+    return kOfxStatOK;
+}
+OfxStatus propGetDouble(OfxPropertySetHandle h, const char* n, int i, double* v) { return get_value(ps(h), n, &Prop::d, i, v); }
+OfxStatus propGetInt(OfxPropertySetHandle h, const char* n, int i, int* v) { return get_value(ps(h), n, &Prop::i, i, v); }
+OfxStatus propGetPointerN(OfxPropertySetHandle h, const char* n, int c, void** v) { for (int i = 0; i < c; ++i) if (propGetPointer(h, n, i, v + i)) return kOfxStatErrUnknown; return kOfxStatOK; }
+OfxStatus propGetStringN(OfxPropertySetHandle h, const char* n, int c, char** v) { for (int i = 0; i < c; ++i) if (propGetString(h, n, i, v + i)) return kOfxStatErrUnknown; return kOfxStatOK; }
+OfxStatus propGetDoubleN(OfxPropertySetHandle h, const char* n, int c, double* v) { for (int i = 0; i < c; ++i) if (propGetDouble(h, n, i, v + i)) return kOfxStatErrUnknown; return kOfxStatOK; }
+OfxStatus propGetIntN(OfxPropertySetHandle h, const char* n, int c, int* v) { for (int i = 0; i < c; ++i) if (propGetInt(h, n, i, v + i)) return kOfxStatErrUnknown; return kOfxStatOK; }
+OfxStatus propReset(OfxPropertySetHandle h, const char* n) { ps(h)->props.erase(n); return kOfxStatOK; }
+OfxStatus propGetDimension(OfxPropertySetHandle h, const char* n, int* count) {
+    auto it = ps(h)->props.find(n);
+    if (it == ps(h)->props.end()) return kOfxStatErrUnknown;
+    const Prop& p = it->second;
+    *count = (int)std::max({p.s.size(), p.i.size(), p.d.size(), p.p.size()});
+    return kOfxStatOK;
+}
+
+struct Param {
+    std::string type;
+    PropSet props;
+};
+
+struct ParamSet {
+    std::map<std::string, Param> params;
+};
+
+struct Clip {
+    PropSet props;
+    PropSet image;
+};
+
+struct Effect {
+    PropSet props;
+    ParamSet params;
+    std::map<std::string, Clip> clips;
+};
+
+Effect* fx(OfxImageEffectHandle h) { return reinterpret_cast<Effect*>(h); }
+
+OfxStatus getPropertySet(OfxImageEffectHandle e, OfxPropertySetHandle* out) { *out = reinterpret_cast<OfxPropertySetHandle>(&fx(e)->props); return kOfxStatOK; }
+OfxStatus getParamSet(OfxImageEffectHandle e, OfxParamSetHandle* out) { *out = reinterpret_cast<OfxParamSetHandle>(&fx(e)->params); return kOfxStatOK; }
+OfxStatus clipDefine(OfxImageEffectHandle e, const char* name, OfxPropertySetHandle* props) {
+    *props = reinterpret_cast<OfxPropertySetHandle>(&fx(e)->clips[name].props);
+    return kOfxStatOK;
+}
+OfxStatus clipGetHandle(OfxImageEffectHandle e, const char* name, OfxImageClipHandle* clip, OfxPropertySetHandle* props) {
+    auto it = fx(e)->clips.find(name);
+    if (it == fx(e)->clips.end()) return kOfxStatErrUnknown;
+    *clip = reinterpret_cast<OfxImageClipHandle>(&it->second);
+    if (props) *props = reinterpret_cast<OfxPropertySetHandle>(&it->second.props);
+    return kOfxStatOK;
+}
+OfxStatus clipGetPropertySet(OfxImageClipHandle c, OfxPropertySetHandle* props) { *props = reinterpret_cast<OfxPropertySetHandle>(&reinterpret_cast<Clip*>(c)->props); return kOfxStatOK; }
+OfxStatus clipGetImage(OfxImageClipHandle c, OfxTime, const OfxRectD*, OfxPropertySetHandle* image) { *image = reinterpret_cast<OfxPropertySetHandle>(&reinterpret_cast<Clip*>(c)->image); return kOfxStatOK; }
+OfxStatus clipReleaseImage(OfxPropertySetHandle) { return kOfxStatOK; }
+OfxStatus clipGetRegionOfDefinition(OfxImageClipHandle, OfxTime, OfxRectD*) { return kOfxStatErrUnsupported; }
+int abortFn(OfxImageEffectHandle) { return 0; }
+
+OfxStatus paramDefine(OfxParamSetHandle s, const char* type, const char* name, OfxPropertySetHandle* props) {
+    Param& p = reinterpret_cast<ParamSet*>(s)->params[name];
+    p.type = type;
+    if (props) *props = reinterpret_cast<OfxPropertySetHandle>(&p.props);
+    return kOfxStatOK;
+}
+OfxStatus paramGetHandle(OfxParamSetHandle s, const char* name, OfxParamHandle* param, OfxPropertySetHandle* props) {
+    auto& params = reinterpret_cast<ParamSet*>(s)->params;
+    auto it = params.find(name);
+    if (it == params.end()) return kOfxStatErrUnknown;
+    *param = reinterpret_cast<OfxParamHandle>(&it->second);
+    if (props) *props = reinterpret_cast<OfxPropertySetHandle>(&it->second.props);
+    return kOfxStatOK;
+}
+OfxStatus paramValue(OfxParamHandle h, va_list args) {
+    Param* p = reinterpret_cast<Param*>(h);
+    const OfxPropertySetHandle props = reinterpret_cast<OfxPropertySetHandle>(&p->props);
+    if (p->type == kOfxParamTypeDouble) {
+        double* out = va_arg(args, double*);
+        return propGetDouble(props, kOfxParamPropDefault, 0, out);
+    }
+    if (p->type == kOfxParamTypeInteger || p->type == kOfxParamTypeBoolean) {
+        int* out = va_arg(args, int*);
+        return propGetInt(props, kOfxParamPropDefault, 0, out);
+    }
+    if (p->type == kOfxParamTypeString) {
+        char** out = va_arg(args, char**);
+        return propGetString(props, kOfxParamPropDefault, 0, out);
+    }
+    return kOfxStatErrUnsupported;
+}
+OfxStatus paramGetValue(OfxParamHandle h, ...) { va_list a; va_start(a, h); OfxStatus s = paramValue(h, a); va_end(a); return s; }
+OfxStatus paramGetValueAtTime(OfxParamHandle h, OfxTime time, ...) { va_list a; va_start(a, time); OfxStatus s = paramValue(h, a); va_end(a); return s; }
+
+OfxPropertySuiteV1 g_prop_suite;
+OfxImageEffectSuiteV1 g_effect_suite;
+OfxParameterSuiteV1 g_param_suite;
+PropSet g_host_props;
+
+const void* fetchSuite(OfxPropertySetHandle, const char* name, int version) {
+    if (version != 1) return nullptr;
+    if (!strcmp(name, kOfxPropertySuite)) return &g_prop_suite;
+    if (!strcmp(name, kOfxImageEffectSuite)) return &g_effect_suite;
+    if (!strcmp(name, kOfxParameterSuite)) return &g_param_suite;
+    return nullptr;
+}
+
+void init_suites() {
+    memset(&g_prop_suite, 0, sizeof g_prop_suite);
+    g_prop_suite.propSetPointer = propSetPointer;
+    g_prop_suite.propSetString = propSetString;
+    g_prop_suite.propSetDouble = propSetDouble;
+    g_prop_suite.propSetInt = propSetInt;
+    g_prop_suite.propSetPointerN = propSetPointerN;
+    g_prop_suite.propSetStringN = propSetStringN;
+    g_prop_suite.propSetDoubleN = propSetDoubleN;
+    g_prop_suite.propSetIntN = propSetIntN;
+    g_prop_suite.propGetPointer = propGetPointer;
+    g_prop_suite.propGetString = propGetString;
+    g_prop_suite.propGetDouble = propGetDouble;
+    g_prop_suite.propGetInt = propGetInt;
+    g_prop_suite.propGetPointerN = propGetPointerN;
+    g_prop_suite.propGetStringN = propGetStringN;
+    g_prop_suite.propGetDoubleN = propGetDoubleN;
+    g_prop_suite.propGetIntN = propGetIntN;
+    g_prop_suite.propReset = propReset;
+    g_prop_suite.propGetDimension = propGetDimension;
+    memset(&g_effect_suite, 0, sizeof g_effect_suite);
+    g_effect_suite.getPropertySet = getPropertySet;
+    g_effect_suite.getParamSet = getParamSet;
+    g_effect_suite.clipDefine = clipDefine;
+    g_effect_suite.clipGetHandle = clipGetHandle;
+    g_effect_suite.clipGetPropertySet = clipGetPropertySet;
+    g_effect_suite.clipGetImage = clipGetImage;
+    g_effect_suite.clipReleaseImage = clipReleaseImage;
+    g_effect_suite.clipGetRegionOfDefinition = clipGetRegionOfDefinition;
+    g_effect_suite.abort = abortFn;
+    memset(&g_param_suite, 0, sizeof g_param_suite);
+    g_param_suite.paramDefine = paramDefine;
+    g_param_suite.paramGetHandle = paramGetHandle;
+    g_param_suite.paramGetValue = paramGetValue;
+    g_param_suite.paramGetValueAtTime = paramGetValueAtTime;
+}
+
+// Size of the picture handed to the plugin.
+struct PictureSize {
+    int w, h;
+    double sx = 1.0, sy = 1.0;  // render scale
+    int pad = 0;                // unused pixels at the end of every row
+    int stride() const { return w + pad; }
+    size_t floats() const { return (size_t)stride() * h * 4; }
+};
+
+void set_image(Clip& clip, void* data, const PictureSize& size) {
+    PropSet& im = clip.image;
+    OfxPropertySetHandle hd = reinterpret_cast<OfxPropertySetHandle>(&im);
+    propSetPointer(hd, kOfxImagePropData, 0, data);
+    const int bounds[4] = {0, 0, size.w, size.h};
+    propSetIntN(hd, kOfxImagePropBounds, 4, bounds);
+    propSetIntN(hd, kOfxImagePropRegionOfDefinition, 4, bounds);
+    propSetInt(hd, kOfxImagePropRowBytes, 0, size.stride() * 16);
+    propSetString(hd, kOfxImageEffectPropPixelDepth, 0, kOfxBitDepthFloat);
+    propSetString(hd, kOfxImageEffectPropComponents, 0, kOfxImageComponentRGBA);
+}
+
+struct Stats {
+    double max = 0, sum = 0;
+    size_t n = 0;
+    void add(double e) { max = std::max(max, e); sum += e; ++n; }
+    double mean() const { return n ? sum / n : 0; }
+};
+
+// The plugin with one effect instance on one clip.
+struct Host {
+    OfxPlugin* plugin = nullptr;
+    Effect effect;
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    id<MTLCommandQueue> queue = [device newCommandQueue];
+
+    int call(const char* action, PropSet* in = nullptr, bool with_effect = true) {
+        return plugin->mainEntry(action, with_effect ? &effect : nullptr, reinterpret_cast<OfxPropertySetHandle>(in),
+                                 nullptr);
+    }
+    // Parameters read back their defaults here: values go in as defaults
+    void set(const char* name, double v) {
+        propSetDouble(reinterpret_cast<OfxPropertySetHandle>(&effect.params.params.at(name).props),
+                      kOfxParamPropDefault, 0, v);
+    }
+    void set(const char* name, int v) {
+        propSetInt(reinterpret_cast<OfxPropertySetHandle>(&effect.params.params.at(name).props), kOfxParamPropDefault,
+                   0, v);
+    }
+    void set_file(const char* path) {
+        propSetString(reinterpret_cast<OfxPropertySetHandle>(&effect.props), kResolvePropSrcFilePath, 0, path);
+    }
+};
+
+struct Pictures {
+    PictureSize size;
+    std::vector<float> in, cpu, metal;
+    bool ok = false;
+};
+
+// Renders one frame through both paths; the frame comes as SrcFrame, as on the Edit and Color pages.
+Pictures render(Host& host, int frame, const PictureSize& size) {
+    Pictures p{size, {}, {}, {}, false};
+    p.in.assign(size.floats(), -7.0f);
+    for (int y = 0; y < size.h; ++y)
+        for (int x = 0; x < size.w; ++x) {
+            float* px = &p.in[4 * ((size_t)y * size.stride() + x)];
+            px[0] = (float)x; px[1] = (float)y; px[2] = 0.0f; px[3] = 1.0f;
+        }
+    p.cpu.assign(p.in.size(), 0.0f);
+    p.metal.assign(p.in.size(), 0.0f);
+
+    PropSet args;
+    OfxPropertySetHandle a = reinterpret_cast<OfxPropertySetHandle>(&args);
+    propSetDouble(a, kOfxPropTime, 0, frame);
+    propSetInt(a, kResolvePropSrcFrame, 0, frame);
+    const int window[4] = {0, 0, size.w, size.h};
+    propSetIntN(a, kOfxImageEffectPropRenderWindow, 4, window);
+    const double scale[2] = {size.sx, size.sy};
+    propSetDoubleN(a, kOfxImageEffectPropRenderScale, 2, scale);
+
+    Clip& source = host.effect.clips[kOfxImageEffectSimpleSourceClipName];
+    Clip& output = host.effect.clips[kOfxImageEffectOutputClipName];
+    set_image(source, p.in.data(), size);
+    set_image(output, p.cpu.data(), size);
+    propSetInt(a, kOfxImageEffectPropMetalEnabled, 0, 0);
+    NSDate* start = [NSDate date];
+    const int cpu = host.call(kOfxImageEffectActionRender, &args);
+    const double cpu_s = -[start timeIntervalSinceNow];
+
+    // Metal path, on a queue of our own (the host's role)
+    const size_t bytes = p.in.size() * sizeof(float);
+    id<MTLBuffer> src = [host.device newBufferWithBytes:p.in.data() length:bytes options:MTLResourceStorageModeShared];
+    id<MTLBuffer> dst = [host.device newBufferWithBytes:p.metal.data()
+                                                 length:bytes
+                                                options:MTLResourceStorageModeShared];
+    set_image(source, (__bridge void*)src, size);
+    set_image(output, (__bridge void*)dst, size);
+    propSetInt(a, kOfxImageEffectPropMetalEnabled, 0, 1);
+    propSetPointer(a, kOfxImageEffectPropMetalCommandQueue, 0, (__bridge void*)host.queue);
+    start = [NSDate date];
+    const int metal = host.call(kOfxImageEffectActionRender, &args);
+    id<MTLCommandBuffer> fence = [host.queue commandBuffer];
+    [fence commit];
+    [fence waitUntilCompleted];
+    printf("  status CPU %d (%.3f s), Metal %d (%.3f s)\n", cpu, cpu_s, metal, -[start timeIntervalSinceNow]);
+    memcpy(p.metal.data(), dst.contents, bytes);
+    p.ok = cpu == kOfxStatOK && metal == kOfxStatOK;
+    return p;
+}
+
+bool same_row(const std::vector<float>& a, const std::vector<float>& b, const PictureSize& size, int y) {
+    const size_t at = (size_t)y * size.stride() * 4;
+    return memcmp(&a[at], &b[at], (size_t)size.w * 4 * sizeof(float)) == 0;
+}
+
+// The picture must equal `under` except for a strip across the top, the same on both paths.
+bool check_strip(const char* name, const Pictures& p, const std::vector<float>& under_cpu,
+                 const std::vector<float>& under_metal) {
+    const PictureSize& size = p.size;
+    int rows = 0;  // from the top that differ
+    while (rows < size.h && !same_row(p.cpu, under_cpu, size, size.h - 1 - rows)) ++rows;
+    bool rest = true, same = true;
+    for (int y = 0; y < size.h; ++y) {
+        if (y < size.h - rows)
+            rest = rest && same_row(p.cpu, under_cpu, size, y) && same_row(p.metal, under_metal, size, y);
+        else
+            same = same && same_row(p.cpu, p.metal, size, y);
+    }
+    printf("  strip of %d rows, rest of the picture %s, Metal %s CPU\n", rows, rest ? "untouched" : "CHANGED",
+           same ? "=" : "!=");
+    if (const char* dir = getenv("HARNESS_BANNER")) {
+        if (FILE* f = fopen((std::string(dir) + "/" + name + ".ppm").c_str(), "wb")) {
+            fprintf(f, "P6\n%d %d\n255\n", size.w, rows);
+            for (int y = size.h - 1; y >= size.h - rows; --y)  // top row first
+                for (int x = 0; x < size.w; ++x)
+                    for (int c = 0; c < 3; ++c) {
+                        const float v = p.cpu[((size_t)y * size.stride() + x) * 4 + c];
+                        fputc((int)std::lround(std::clamp(v, 0.0f, 1.0f) * 255), f);
+                    }
+            fclose(f);
+        }
+    }
+    return p.ok && rows > 0 && rows <= size.h / 3 + 1 && rest && same;
+}
+
+// Compares the sampled positions with the engine's at every pixel centre.
+bool check_warp(const Pictures& p, const std::vector<float>& exact, int cols, int full_w, int full_h) {
+    const PictureSize& size = p.size;
+    Stats cpu, metal_vs_cpu;
+    const int border = 40;
+    const auto expected = [&](double x_full, double y_full, int c) {  // bilinear in the 1 px map, ring of 1
+        const double gx = x_full - 0.5 + 1, gy = y_full - 0.5 + 1;
+        const int x0 = (int)std::floor(gx), y0 = (int)std::floor(gy);
+        const double fx = gx - x0, fy = gy - y0;
+        const auto at = [&](int x, int y) { return (double)exact[2 * ((size_t)y * cols + x) + c]; };
+        return (at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx) * (1 - fy) +
+               (at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx) * fy;
+    };
+    for (int y = border; y < size.h - border; ++y)
+        for (int x = border; x < size.w - border; ++x) {
+            const double x_full = (x + 0.5) / size.sx, y_full = full_h - (y + 0.5) / size.sy;
+            if (x_full < 1 || y_full < 1 || x_full > full_w - 1 || y_full > full_h - 1) continue;
+            const double ex = expected(x_full, y_full, 0) * size.sx - 0.5;
+            const double ey = (full_h - expected(x_full, y_full, 1)) * size.sy - 0.5;
+            if (ex < 8 || ey < 8 || ex > size.w - 9 || ey > size.h - 9) continue;  // filter footprint inside the image
+            const size_t at = 4 * ((size_t)y * size.stride() + x);
+            cpu.add(std::hypot(p.cpu[at] - ex, p.cpu[at + 1] - ey));
+            metal_vs_cpu.add(std::hypot(p.metal[at] - p.cpu[at], p.metal[at + 1] - p.cpu[at + 1]));
+        }
+    bool padding = true;  // the unused end of every row belongs to the host
+    for (int y = 0; y < size.h; ++y)
+        for (int i = size.w * 4; i < size.stride() * 4; ++i) {
+            const size_t at = (size_t)y * size.stride() * 4 + i;
+            padding = padding && p.cpu[at] == 0.0f && p.metal[at] == 0.0f;
+        }
+    printf("  CPU vs engine: mean %.4f px, max %.4f px over %zu pixels\n", cpu.mean(), cpu.max, cpu.n);
+    printf("  Metal vs CPU:  mean %.5f px, max %.5f px%s\n", metal_vs_cpu.mean(), metal_vs_cpu.max,
+           padding ? "" : "; WROTE INTO THE ROW PADDING");
+    return p.ok && cpu.n > 0 && cpu.max < 0.05 && metal_vs_cpu.max < 0.01 && padding;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc != 4 && argc != 5) {
+        fprintf(stderr, "usage: %s BUNDLE_BINARY CLIP FRAME [FOCAL_MM]\n", argv[0]);
+        return 2;
+    }
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    @autoreleasepool {
+        const int W = 3840, H = 2160, frame = atoi(argv[3]);
+        const double focal_mm = argc == 5 ? atof(argv[4]) : 0.0;  // for a lens that records none
+        init_suites();
+        propSetString(reinterpret_cast<OfxPropertySetHandle>(&g_host_props), kOfxPropName, 0, "Stabilis harness");
+        OfxHost ofx_host{reinterpret_cast<OfxPropertySetHandle>(&g_host_props), fetchSuite};
+
+        void* lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+        if (!lib) { fprintf(stderr, "dlopen: %s\n", dlerror()); return 1; }
+        auto count = reinterpret_cast<int (*)()>(dlsym(lib, "OfxGetNumberOfPlugins"));
+        auto get = reinterpret_cast<OfxPlugin* (*)(int)>(dlsym(lib, "OfxGetPlugin"));
+        if (!count || !get) { fprintf(stderr, "not an OpenFX bundle\n"); return 1; }
+        Host host;
+        for (int i = 0; i < count(); ++i)
+            if (!strcmp(get(i)->pluginIdentifier, "io.github.hocide.stabilis")) host.plugin = get(i);
+        if (!host.plugin) { fprintf(stderr, "plugin not found\n"); return 1; }
+        host.plugin->setHost(&ofx_host);
+
+        const int load = host.call(kOfxActionLoad, nullptr, false), describe = host.call(kOfxActionDescribe);
+        PropSet ctx;
+        propSetString(reinterpret_cast<OfxPropertySetHandle>(&ctx), kOfxImageEffectPropContext, 0,
+                      kOfxImageEffectContextFilter);
+        const int in_context = host.call(kOfxImageEffectActionDescribeInContext, &ctx);
+        host.set("focal_length", focal_mm);
+        host.set_file(argv[2]);
+        propSetDouble(
+            reinterpret_cast<OfxPropertySetHandle>(&host.effect.clips[kOfxImageEffectSimpleSourceClipName].props),
+            kOfxImageEffectPropFrameRate, 0, 25.0);
+        const int create = host.call(kOfxActionCreateInstance);
+        printf("load %d, describe %d, in context %d, create %d, version %u.%u\n", load, describe, in_context, create,
+               host.plugin->pluginVersionMajor, host.plugin->pluginVersionMinor);
+        bool all = load == kOfxStatOK && describe == kOfxStatOK && in_context == kOfxStatOK && create == kOfxStatOK;
+        const auto check = [&all](bool ok) {
+            printf("  %s\n", ok ? "ok" : "FAILED");
+            all = all && ok;
+        };
+        const auto finish = [&](const char* what) {
+            check(host.call(kOfxActionDestroyInstance) == kOfxStatOK);
+            printf("%s%s\n", all ? "PASS" : "FAIL", what);
+            return all ? 0 : 1;
+        };
+        const PictureSize full{W, H};
+
+        // Expected positions from the engine, at every output pixel centre
+        StabilisParams params{0.5, 1.3, 25.0, (double)W, (double)H, -1, -1, focal_mm};
+        const StabilisClip* clip = stabilis_open(argv[2], &params);
+        if (!clip) {
+            printf("the engine refuses the clip: %s\n", stabilis_last_error());
+            const Pictures p = render(host, frame, full);
+            check(check_strip("refused", p, p.in, p.in));
+            return finish(" (refused clip)");
+        }
+        printf("%s\n", stabilis_describe(clip));
+        int cols = 0, rows = 0;
+        stabilis_grid(clip, 1, &cols, &rows);
+        std::vector<float> exact((size_t)2 * cols * rows);
+        stabilis_map(clip, frame, 1, exact.data(), exact.size());
+
+        printf("full size\n");
+        const Pictures plain = render(host, frame, full);
+        check(check_warp(plain, exact, cols, W, H));
+        printf("half size\n");
+        check(check_warp(render(host, frame, {W / 2, H / 2, 0.5, 0.5}), exact, cols, W, H));
+        printf("scaled unequally\n");
+        check(check_warp(render(host, frame, {1000, 560, 1000.0 / W, 560.0 / H}), exact, cols, W, H));
+        printf("padded rows\n");
+        check(check_warp(render(host, frame, {W, H, 1.0, 1.0, 24}), exact, cols, W, H));
+
+        printf("clip info on the picture\n");
+        host.set("show_info", 1);
+        check(check_strip("info", render(host, frame, full), plain.cpu, plain.metal));
+        host.set("show_info", 0);
+
+        printf("a frame that is not in the file\n");
+        Pictures p = render(host, 90000, full);
+        check(check_strip("not-in-file", p, p.in, p.in));
+        printf("a vertical timeline\n");
+        p = render(host, frame, {1080, 1920});
+        check(check_strip("vertical", p, p.in, p.in));
+
+        printf("a file that appears later\n");
+        const std::string late = std::string(NSTemporaryDirectory().UTF8String) + "stabilis-harness-" +
+                                 std::to_string(getpid()) + ".mp4";
+        host.set_file(late.c_str());
+        p = render(host, frame, full);
+        check(check_strip("missing", p, p.in, p.in));
+        if (symlink(argv[2], late.c_str()) == 0) {
+            p = render(host, frame, full);
+            check(p.ok && p.cpu == plain.cpu);
+            unlink(late.c_str());
+        }
+        stabilis_close(clip);
+        return finish("");
+    }
+}

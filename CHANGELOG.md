@@ -1,0 +1,27 @@
+# Changelog
+
+## 0.2.0
+
+The first public version.
+
+**The effect**
+
+- Stabilizes clips from the gyro, sensor, lens and readout data that Sony cameras save in the file. Works on the Edit, Color and Fusion pages of DaVinci Resolve, on the GPU.
+- One crop for the whole clip. Where the crop you allow is not enough, smoothing is reduced only for that moment and eased in and out.
+- A zoom of the lens during the shot stays in the picture.
+- The way the gyro is built into the camera is read from the file, because it differs between cameras.
+- If a lens records its own optical stabilization, that data is used. This is not tested yet.
+- "Show clip info on the picture" shows the camera, the lens, the SteadyShot mode and the chosen zoom.
+- A red strip on the picture says why a clip cannot be stabilized.
+
+**For Resolve Studio**
+
+- The Stabilis window under Workspace > Workflow Integrations tells the effect which parts of each file are on the timeline, so the crop fits those parts.
+- The script "Stabilis - Stabilize Selected" stabilizes clips through Fusion, for vertical timelines and punch-ins. "Stabilis - Update Ranges" does the job of the window once.
+
+**Known limits**
+
+- Tested with the ZV-E1, the A7S III and the A7C II, in Resolve Studio on Apple silicon. Everything else is untested.
+- The installer is not signed, so macOS asks you to allow it. The guide shows how.
+- On a compound clip Resolve does not say which file is shown. The effect then does nothing, and there is no red strip.
+- No gyro data in S&Q clips and in 4K 100p clips from the A7S III: these cannot be stabilized. Clips marked as rotated are not supported.

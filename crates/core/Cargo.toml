@@ -1,0 +1,11 @@
+[package]
+name = "stabilis-core"
+description = "Camera model, virtual-camera path and warp maps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nalgebra.workspace = true
+rayon.workspace = true

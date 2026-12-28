@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<BlackmagicDesign>
+    <Plugin>
+        <Id>io.github.hocide.stabilis</Id>
+        <Name>Stabilis</Name>
+        <Version>@VERSION@</Version>
+        <Description>Keeps the Stabilis effect's crop to the parts of each clip that are on the timeline</Description>
+        <FilePath>main.js</FilePath>
+    </Plugin>
+</BlackmagicDesign>

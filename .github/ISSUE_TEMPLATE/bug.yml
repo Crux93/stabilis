@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Something does not work
+description: The effect does nothing, the picture looks wrong, Resolve crashes, or the installer fails.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting this. This page is public, so leave out names of clients and projects.
+        If the picture shows a red strip, read it first: it says why this clip cannot be stabilized.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happens?
+      description: What did you do, what did you expect, and what do you see instead? A screenshot or a short screen recording helps a lot.
+    validations:
+      required: true
+  - type: input
+    id: strip
+    attributes:
+      label: Text of the red strip
+      description: Copy the text word for word. Leave this empty if there is no strip.
+  - type: input
+    id: version
+    attributes:
+      label: Stabilis version
+      description: It is in the name of the installer file.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: input
+    id: resolve
+    attributes:
+      label: DaVinci Resolve version
+      description: In Resolve, open DaVinci Resolve > About DaVinci Resolve.
+      placeholder: "21.2.2"
+    validations:
+      required: true
+  - type: dropdown
+    id: edition
+    attributes:
+      label: DaVinci Resolve edition
+      options:
+        - Studio, from the Blackmagic Design website
+        - Free, from the Blackmagic Design website
+        - Studio, from the Mac App Store
+        - Free, from the Mac App Store
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and Mac
+      description: "Apple menu > About This Mac."
+      placeholder: "macOS 27.2, MacBook Pro M3"
+    validations:
+      required: true
+  - type: dropdown
+    id: page
+    attributes:
+      label: Where is the effect?
+      multiple: true
+      options:
+        - On a clip on the Edit page
+        - In a node on the Color page
+        - On the Fusion page
+        - On an Adjustment Clip or a compound clip
+  - type: input
+    id: camera
+    attributes:
+      label: Camera and lens
+      placeholder: "ZV-E1, 24-70mm F2.8 GM II"
+  - type: input
+    id: mode
+    attributes:
+      label: Recording settings
+      description: SteadyShot mode, resolution, frame rate and format.
+      placeholder: "Active, 4K 50p, XAVC S"
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        In Finder choose Go > Go to Folder and enter `~/Library/Logs/Stabilis`. Drag `stabilis.log` into this field.
+        The log holds the names of your video files, but not their folders. Look through the file before you post it.
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: If you can share a short clip that shows the problem, put a link here. The clip has to be the original file from the camera.

@@ -1,0 +1,20 @@
+[package]
+name = "stabilis-cli"
+description = "Stabilis command line: probe, render, calibrate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "stabilis"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+nalgebra.workspace = true
+rayon.workspace = true
+serde_json.workspace = true
+stabilis-core.workspace = true
+stabilis-sony.workspace = true

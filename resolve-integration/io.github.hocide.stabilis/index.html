@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'">
+<title>Stabilis</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --back: #ececec; --text: #1d1d1f; --quiet: #5c5c61; --line: #d0d0d2; --box: #ffffff;
+    --good: #248a3d; --idle: #8e8e93; --bad: #c9302c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --back: #28282a; --text: #ececee; --quiet: #a9a9ae; --line: #434346; --box: #1e1e20;
+      --good: #32d74b; --idle: #8e8e93; --bad: #ff6961;
+    }
+  }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body {
+    box-sizing: border-box; margin: 0; padding: 18px 20px 14px; display: flex; flex-direction: column;
+    font: 13px/1.4 -apple-system, sans-serif; background: var(--back); color: var(--text); cursor: default;
+  }
+  p { margin: 0 0 8px; }
+  h1 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 12px; font-size: 15px; font-weight: 600; line-height: 1.3; }
+  #title { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+  #dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--idle); }
+  #dot.watching { background: var(--good); }
+  #dot.error { background: var(--bad); }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 0 0 12px; }
+  dt { color: var(--quiet); }
+  dd { margin: 0; font-variant-numeric: tabular-nums; }
+  #details {
+    margin: 0 0 10px; padding: 6px 8px; max-height: 62px; overflow: auto; user-select: text; cursor: text;
+    font: 11px/1.4 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+    background: var(--box); border: 1px solid var(--line); border-radius: 5px;
+  }
+  footer { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--quiet); }
+  footer p:last-child { margin: 0; }
+</style>
+</head>
+<body>
+<main aria-live="polite">
+<h1><span id="dot"></span><span id="title">Connecting to Resolve…</span></h1>
+<dl id="facts" hidden>
+<dt>Files watched</dt><dd id="files"></dd>
+<dt>Last change saved</dt><dd id="change"></dd>
+</dl>
+<div id="notes"></div>
+<pre id="details" hidden></pre>
+</main>
+<footer>
+<p>Stabilis notes which parts of each file are on the timeline. The Stabilis effect then chooses its crop for those parts only.</p>
+<p id="closing"></p>
+<p id="version"></p>
+</footer>
+<script src="renderer.js"></script>
+</body>
+</html>

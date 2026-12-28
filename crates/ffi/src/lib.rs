@@ -1,0 +1,707 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! C ABI used by the OFX shell (linked as a staticlib into the `.ofx` binary)
+//! and by the Python eval harness (loaded as a cdylib through ctypes).
+//!
+//! Rules for every export: opaque handles, status codes instead of panics
+//! (`catch_unwind` at the boundary), and calls only from C/C++ into Rust.
+//! The header is `ofx/include/stabilis.h`; keep both in sync.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::{CStr, CString, c_char, c_int};
+use std::ops::Range;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::UNIX_EPOCH;
+
+use stabilis_core::CameraModel;
+use stabilis_core::path::{PathParams, Plan, plan};
+use stabilis_core::warp::{Grid, source_map};
+use stabilis_sony::{ReadError, SonyModel, SonyOptions, read_clip, summarize};
+
+use info::ClipInfo;
+use memo::Memo;
+
+mod info;
+mod memo;
+mod ranges;
+
+/// Status codes returned by the exports.
+pub const STABILIS_OK: c_int = 0;
+pub const STABILIS_ERROR: c_int = 1;
+/// The source file cannot be read now; another try later may succeed.
+pub const STABILIS_ERROR_FILE: c_int = 2;
+/// The picture has another shape than the clip (a timeline with another aspect ratio).
+pub const STABILIS_ERROR_SHAPE: c_int = 3;
+
+/// A failed call: a code for the shell and a sentence for the user.
+#[derive(Debug, Clone, PartialEq)]
+struct Error {
+    code: c_int,
+    text: String,
+}
+
+impl From<String> for Error {
+    fn from(text: String) -> Self {
+        Self {
+            code: STABILIS_ERROR,
+            text,
+        }
+    }
+}
+
+impl From<&str> for Error {
+    fn from(text: &str) -> Self {
+        text.to_owned().into()
+    }
+}
+
+impl From<ReadError> for Error {
+    fn from(e: ReadError) -> Self {
+        Self {
+            code: match e {
+                ReadError::File(_) => STABILIS_ERROR_FILE,
+                ReadError::Clip(_) => STABILIS_ERROR,
+            },
+            text: e.to_string(),
+        }
+    }
+}
+
+/// Parameters of a stabilized clip; part of the cache key.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct StabilisParams {
+    pub smoothing_s: f64,
+    pub max_zoom: f64,
+    /// Frame rate the host reports; used only when the file does not record its
+    /// own (on the Edit page Resolve reports the timeline's rate, not the clip's).
+    pub fps: f64,
+    pub video_width: f64,
+    pub video_height: f64,
+    /// First and last file frame (inclusive) the framing and crop are chosen
+    /// for, usually the clip's in and out points; negative means the start or
+    /// the end of the file. When both are negative, the timeline ranges file
+    /// (see `ranges`) decides, and the whole file is used if it has no entry.
+    pub first_frame: c_int,
+    pub last_frame: c_int,
+    /// Focal length (mm) for a lens that records none (no electronic contacts);
+    /// 0 = none. A focal length recorded in the file always wins.
+    pub focal_length_mm: f64,
+}
+
+impl StabilisParams {
+    /// The same settings with every value in the range the engine can work with.
+    fn checked(mut self) -> Result<Self, Error> {
+        let size = 1.0..=32768.0;
+        if !(size.contains(&self.video_width) && size.contains(&self.video_height)) {
+            return Err(format!(
+                "The picture size {}×{} is not supported.",
+                self.video_width, self.video_height
+            )
+            .into());
+        }
+        let within = |v: f64, min: f64, max: f64, default: f64| {
+            if v.is_finite() {
+                v.clamp(min, max)
+            } else {
+                default
+            }
+        };
+        self.smoothing_s = within(self.smoothing_s, 0.0, 10.0, 0.5);
+        self.max_zoom = within(self.max_zoom, 1.0, 3.0, 1.3);
+        self.focal_length_mm = within(self.focal_length_mm, 0.0, 5000.0, 0.0);
+        self.fps = within(self.fps, 0.0, 1000.0, 0.0);
+        Ok(self)
+    }
+}
+
+/// A file as it is on disk: when another file appears at the same path (the
+/// next card's C0001.MP4), its key differs and nothing stale is reused.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct FileId {
+    path: String,
+    len: u64,
+    modified_ns: u128,
+}
+
+impl FileId {
+    fn of(path: &str) -> Result<Self, Error> {
+        let meta = std::fs::metadata(path).map_err(|e| ReadError::io(&e))?;
+        let modified_ns = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        Ok(Self {
+            path: path.to_owned(),
+            len: meta.len(),
+            modified_ns,
+        })
+    }
+}
+
+/// The expensive part of opening a clip: its metadata read and turned into a
+/// camera model for one picture size (seconds for a long recording). Shared by
+/// every plan of the file, so new ranges or settings only plan again.
+struct Analysis {
+    model: SonyModel,
+    /// Frame rate of the file itself.
+    fps: Option<f64>,
+    keep_above_hz: Option<f64>,
+    info: ClipInfo,
+}
+
+/// A clip with its camera model and stabilized path. Immutable once built.
+pub struct StabilisClip {
+    analysis: Arc<Analysis>,
+    plan: Plan,
+    /// Frame rate the path was planned with.
+    fps: f64,
+    width: usize,
+    height: usize,
+    /// File frames the crop was chosen for; around others smoothing gives way to it.
+    ranges: Vec<Range<usize>>,
+    /// What the user can know about the clip and its plan, a few lines of text.
+    description: CString,
+}
+
+thread_local! {
+    static LAST_ERROR: RefCell<(c_int, CString)> = RefCell::new((STABILIS_OK, CString::default()));
+}
+
+fn c_string(text: &str) -> CString {
+    CString::new(text.replace('\0', " ")).unwrap_or_default()
+}
+
+fn set_error(e: &Error) {
+    LAST_ERROR.with(|last| *last.borrow_mut() = (e.code, c_string(&e.text)));
+}
+
+fn guarded<T>(fallback: T, f: impl FnOnce() -> Result<T, Error>) -> T {
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => {
+            set_error(&e);
+            fallback
+        }
+        Err(_) => {
+            set_error(
+                &"Something went wrong inside Stabilis. Please report it and attach the log \
+                 (~/Library/Logs/Stabilis/stabilis.log)."
+                    .into(),
+            );
+            fallback
+        }
+    }
+}
+
+/// File version, picture size and the focal length for a lens that records none.
+type AnalysisKey = (FileId, [u64; 3]);
+/// Analysis, settings, explicit range and the recorded timeline ranges.
+type PlanKey = (AnalysisKey, [u64; 3], [c_int; 2], Vec<(usize, usize)>);
+
+fn analyses() -> &'static Memo<AnalysisKey, Analysis, Error> {
+    static CACHE: OnceLock<Memo<AnalysisKey, Analysis, Error>> = OnceLock::new();
+    CACHE.get_or_init(|| Memo::new(8))
+}
+
+fn plans() -> &'static Memo<PlanKey, StabilisClip, Error> {
+    static CACHE: OnceLock<Memo<PlanKey, StabilisClip, Error>> = OnceLock::new();
+    CACHE.get_or_init(|| Memo::new(32))
+}
+
+/// What is known about a file once it has been read.
+#[derive(Clone, Copy)]
+struct Known {
+    /// Aspect ratio of the recorded picture: a picture of another shape (a
+    /// vertical timeline, some thumbnails) is refused without reading the file again.
+    aspect: Option<f64>,
+    /// The file records its focal length, so the parameter does not matter.
+    records_focal_length: bool,
+}
+
+fn known_files() -> MutexGuard<'static, HashMap<FileId, Known>> {
+    static KNOWN: OnceLock<Mutex<HashMap<FileId, Known>>> = OnceLock::new();
+    KNOWN
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// On the Edit and Color pages the picture is timeline-sized: the warp is right
+/// only when it is the whole recorded frame, scaled uniformly.
+fn check_shape(aspect: Option<f64>, params: &StabilisParams) -> Result<(), Error> {
+    let picture = params.video_width / params.video_height;
+    if aspect.is_some_and(|recorded| (picture / recorded - 1.0).abs() > 0.01) {
+        return Err(Error {
+            code: STABILIS_ERROR_SHAPE,
+            text: format!(
+                "The picture ({:.0}×{:.0}) has a different shape than the clip.",
+                params.video_width, params.video_height
+            ),
+        });
+    }
+    Ok(())
+}
+
+fn analyse(file: &FileId, params: &StabilisParams) -> Result<Analysis, Error> {
+    let clip = {
+        // One file at a time: while it is read, a long clip takes gigabytes
+        static READING: Mutex<()> = Mutex::new(());
+        let _one = READING.lock().unwrap_or_else(PoisonError::into_inner);
+        read_clip(Path::new(&file.path))?
+    };
+    let known = Known {
+        aspect: clip
+            .frames
+            .iter()
+            .find_map(|f| f.imager.window_size)
+            .filter(|&(w, h)| w > 0.0 && h > 0.0)
+            .map(|(w, h)| f64::from(w) / f64::from(h)),
+        records_focal_length: clip.records_focal_length(),
+    };
+    {
+        let mut files = known_files();
+        if files.len() > 256 {
+            files.clear(); // a few bytes per file; the bound only guards a long session
+        }
+        files.insert(file.clone(), known);
+    }
+    if clip.rotation_deg != 0 {
+        return Err("This clip is rotated (vertical video). \
+                    Stabilis cannot stabilize rotated clips yet."
+            .into());
+    }
+    check_shape(known.aspect, params)?;
+    let summary = summarize(&clip);
+    let mut opts = SonyOptions::new((params.video_width, params.video_height));
+    opts.focal_length_mm = Some(params.focal_length_mm).filter(|&mm| mm > 0.0);
+    let model = SonyModel::new(&clip, &opts)?;
+    Ok(Analysis {
+        model,
+        fps: summary.fps,
+        keep_above_hz: summary.mode.keep_above_hz(),
+        info: ClipInfo::new(&summary, opts.focal_length_mm),
+    })
+}
+
+fn open(path: &str, params: &StabilisParams) -> Result<Arc<StabilisClip>, Error> {
+    let params = params.checked()?;
+    let file = FileId::of(path)?;
+    let known = known_files().get(&file).copied();
+    check_shape(known.and_then(|k| k.aspect), &params)?;
+    let automatic = params.first_frame < 0 && params.last_frame < 0;
+    let recorded = if automatic {
+        ranges::recorded(path)
+    } else {
+        Vec::new()
+    };
+    let focal_length_mm = if known.is_some_and(|k| k.records_focal_length) {
+        0.0
+    } else {
+        params.focal_length_mm
+    };
+    let analysis_key = (
+        file,
+        [params.video_width, params.video_height, focal_length_mm].map(f64::to_bits),
+    );
+    let analysis = analyses().get(&analysis_key, || analyse(&analysis_key.0, &params));
+    ranges::touch();
+    let analysis = analysis?;
+    let key = (
+        analysis_key,
+        [params.smoothing_s, params.max_zoom, params.fps].map(f64::to_bits),
+        [params.first_frame, params.last_frame],
+        recorded,
+    );
+    plans().get(&key, || {
+        let fps = analysis
+            .fps
+            .filter(|f| f.is_finite() && *f > 0.0)
+            .or(Some(params.fps).filter(|&f| f > 0.0))
+            .ok_or("The frame rate of this clip is unknown.")?;
+        let path_params = PathParams {
+            sigma_s: params.smoothing_s,
+            max_zoom: params.max_zoom,
+            fps,
+            keep_above_hz: analysis.keep_above_hz,
+        };
+        let count = analysis.model.frame_count();
+        let frames = analysis_ranges(&params, fps, count, &key.3);
+        let plan = plan(&analysis.model, &path_params, &frames);
+        let source = match (automatic, key.3.is_empty()) {
+            (true, true) => info::Source::WholeFile,
+            (true, false) => info::Source::Timeline,
+            (false, _) => info::Source::Set,
+        };
+        Ok(StabilisClip {
+            description: c_string(&analysis.info.describe(
+                &plan,
+                &path_params,
+                &frames,
+                count,
+                source,
+            )),
+            plan,
+            analysis: analysis.clone(),
+            fps,
+            width: params.video_width as usize,
+            height: params.video_height as usize,
+            ranges: frames,
+        })
+    })
+}
+
+/// Frames the crop is chosen for: the requested range clamped to the file,
+/// or the whole file when the range is unset or empty.
+fn analysis_range(params: &StabilisParams, n: usize) -> Range<usize> {
+    let last = n.saturating_sub(1);
+    let pick = |f: c_int, unset: usize| usize::try_from(f).map_or(unset, |f| f.min(last));
+    let (first, end) = (pick(params.first_frame, 0), pick(params.last_frame, last));
+    if end < first { 0..n } else { first..end + 1 }
+}
+
+/// Frames the crop is chosen for: with no explicit range, the recorded
+/// timeline ranges widened by half a second (transitions, small trims), else
+/// the explicit or whole-file range.
+fn analysis_ranges(
+    params: &StabilisParams,
+    fps: f64,
+    n: usize,
+    recorded: &[(usize, usize)],
+) -> Vec<Range<usize>> {
+    if params.first_frame < 0 && params.last_frame < 0 {
+        let margin = (fps * 0.5).round().max(0.0) as usize;
+        let widened = ranges::widened(recorded, margin, n);
+        if !widened.is_empty() {
+            return widened;
+        }
+    }
+    vec![analysis_range(params, n)]
+}
+
+/// Library version as a NUL-terminated UTF-8 string with static lifetime.
+#[unsafe(no_mangle)]
+pub extern "C" fn stabilis_version() -> *const c_char {
+    concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast()
+}
+
+/// Message of the last failed call on this thread, a sentence for the user
+/// (valid until the next call on it).
+#[unsafe(no_mangle)]
+pub extern "C" fn stabilis_last_error() -> *const c_char {
+    LAST_ERROR.with(|e| e.borrow().1.as_ptr())
+}
+
+/// Status code of the last failed call on this thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn stabilis_last_error_code() -> c_int {
+    LAST_ERROR.with(|e| e.borrow().0)
+}
+
+/// Opens (or takes from the cache) a clip and its stabilized path.
+/// Returns NULL on failure; see `stabilis_last_error`.
+///
+/// # Safety
+/// `path` must be a NUL-terminated UTF-8 string and `params` a valid pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn stabilis_open(
+    path: *const c_char,
+    params: *const StabilisParams,
+) -> *const StabilisClip {
+    guarded(std::ptr::null(), || {
+        if path.is_null() || params.is_null() {
+            return Err("null argument".into());
+        }
+        let path = unsafe { CStr::from_ptr(path) }
+            .to_str()
+            .map_err(|_| "path is not UTF-8")?;
+        let params = unsafe { *params };
+        Ok(Arc::into_raw(open(path, &params)?))
+    })
+}
+
+/// Releases a handle from `stabilis_open`.
+///
+/// # Safety
+/// `clip` must come from `stabilis_open` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn stabilis_close(clip: *const StabilisClip) {
+    if !clip.is_null() {
+        drop(unsafe { Arc::from_raw(clip) });
+    }
+}
+
+/// Number of metadata frames of the clip.
+///
+/// # Safety
+/// `clip` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn stabilis_frame_count(clip: *const StabilisClip) -> c_int {
+    if clip.is_null() {
+        return 0;
+    }
+    unsafe { &*clip }.analysis.model.frame_count() as c_int
+}
+
+/// Zoom (crop) chosen for the clip.
+///
+/// # Safety
+/// `clip` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn stabilis_zoom(clip: *const StabilisClip) -> f64 {
+    if clip.is_null() {
+        return 0.0;
+    }
+    unsafe { &*clip }.plan.zoom
+}
+
+/// Frame rate the clip was planned with: the file's own when it records one.
+///
+/// # Safety
+/// `clip` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn stabilis_fps(clip: *const StabilisClip) -> f64 {
+    if clip.is_null() {
+        return 0.0;
+    }
+    unsafe { &*clip }.fps
+}
+
+/// Version of the timeline ranges file in use (0 if there is none): a clip
+/// opened with automatic ranges is out of date when this changes. A new version
+/// is taken over only when this has not been called for about 2 s, so call it
+/// for every rendered frame: then a crop never changes during a render.
+#[unsafe(no_mangle)]
+pub extern "C" fn stabilis_ranges_stamp() -> i64 {
+    guarded(0, || Ok(ranges::stamp()))
+}
+
+/// What Stabilis knows about the clip and chose for it, a few lines of text
+/// for the user (valid as long as the handle).
+///
+/// # Safety
+/// `clip` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn stabilis_describe(clip: *const StabilisClip) -> *const c_char {
+    if clip.is_null() {
+        return c"".as_ptr();
+    }
+    unsafe { &*clip }.description.as_ptr()
+}
+
+/// Number of file frames the crop was chosen for.
+///
+/// # Safety
+/// `clip` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn stabilis_analysis_frames(clip: *const StabilisClip) -> c_int {
+    if clip.is_null() {
+        return 0;
+    }
+    let n: usize = unsafe { &*clip }
+        .ranges
+        .iter()
+        .map(ExactSizeIterator::len)
+        .sum();
+    c_int::try_from(n).unwrap_or(c_int::MAX)
+}
+
+/// Size of the warp map grid for a step: columns and rows, including one ring
+/// of points beyond every edge. Grid point (i, j) sits at output position
+/// `step·(i − 1) + step/2`, `step·(j − 1) + step/2` (continuous coordinates, y down).
+///
+/// # Safety
+/// `clip` must be a live handle; `cols` and `rows` valid pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn stabilis_grid(
+    clip: *const StabilisClip,
+    step: c_int,
+    cols: *mut c_int,
+    rows: *mut c_int,
+) -> c_int {
+    guarded(STABILIS_ERROR, || {
+        if clip.is_null() || cols.is_null() || rows.is_null() || step <= 0 {
+            return Err("bad argument".into());
+        }
+        let c = unsafe { &*clip };
+        let g = Grid::ringed(c.width, c.height, step as usize);
+        unsafe {
+            *cols = g.cols as c_int;
+            *rows = g.rows as c_int;
+        }
+        Ok(STABILIS_OK)
+    })
+}
+
+/// Warp map of output frame `frame`: for every grid point (row-major, see
+/// `stabilis_grid`), the recorded-frame position to sample, as two floats in
+/// continuous pixel coordinates (y down, pixel centres at +0.5). A frame
+/// before the start or past the end of the clip gets the map of the first or last one.
+///
+/// # Safety
+/// `clip` must be a live handle and `out` must hold `2·cols·rows` floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn stabilis_map(
+    clip: *const StabilisClip,
+    frame: c_int,
+    step: c_int,
+    out: *mut f32,
+    len: usize,
+) -> c_int {
+    guarded(STABILIS_ERROR, || {
+        if clip.is_null() || out.is_null() || step <= 0 {
+            return Err("bad argument".into());
+        }
+        let c = unsafe { &*clip };
+        let n = c.analysis.model.frame_count();
+        let frame = (frame.max(0) as usize).min(n.saturating_sub(1));
+        let grid = Grid::ringed(c.width, c.height, step as usize);
+        if len < 2 * grid.cols * grid.rows {
+            return Err(format!(
+                "map buffer too small: {len} < {}",
+                2 * grid.cols * grid.rows
+            )
+            .into());
+        }
+        let points = source_map(
+            &c.analysis.model,
+            frame,
+            &c.plan.views[frame],
+            c.plan.focals[frame],
+            &grid,
+        );
+        let out = unsafe { std::slice::from_raw_parts_mut(out, len) };
+        for (o, p) in out.as_chunks_mut::<2>().0.iter_mut().zip(&points) {
+            *o = [p.x as f32, p.y as f32];
+        }
+        Ok(STABILIS_OK)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_is_nul_terminated() {
+        let v = unsafe { CStr::from_ptr(stabilis_version()) };
+        assert_eq!(v.to_str().unwrap(), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn analysis_range_clamps_to_the_file() {
+        let with = |first_frame, last_frame| StabilisParams {
+            smoothing_s: 0.5,
+            max_zoom: 1.3,
+            fps: 25.0,
+            video_width: 3840.0,
+            video_height: 2160.0,
+            first_frame,
+            last_frame,
+            focal_length_mm: 0.0,
+        };
+        assert_eq!(analysis_range(&with(-1, -1), 876), 0..876);
+        assert_eq!(analysis_range(&with(100, 298), 876), 100..299);
+        assert_eq!(analysis_range(&with(100, -1), 876), 100..876);
+        assert_eq!(analysis_range(&with(-1, 2000), 876), 0..876);
+        assert_eq!(analysis_range(&with(500, 400), 876), 0..876);
+    }
+
+    #[test]
+    fn automatic_ranges_come_from_the_timeline_with_margins() {
+        let with = |first_frame, last_frame| StabilisParams {
+            smoothing_s: 0.5,
+            max_zoom: 1.3,
+            fps: 25.0,
+            video_width: 3840.0,
+            video_height: 2160.0,
+            first_frame,
+            last_frame,
+            focal_length_mm: 0.0,
+        };
+        let recorded = [(300, 599), (700, 760)];
+        assert_eq!(
+            analysis_ranges(&with(-1, -1), 25.0, 876, &recorded),
+            vec![287..613, 687..774] // half a second at 25p rounds to 13 frames
+        );
+        assert_eq!(analysis_ranges(&with(-1, -1), 25.0, 876, &[]), vec![0..876]);
+        // an explicit range wins over the recorded one
+        assert_eq!(
+            analysis_ranges(&with(0, -1), 25.0, 876, &recorded),
+            vec![0..876]
+        );
+        assert_eq!(
+            analysis_ranges(&with(100, 200), 25.0, 876, &recorded),
+            vec![100..201]
+        );
+    }
+
+    #[test]
+    fn open_reports_errors_without_panicking() {
+        let params = StabilisParams {
+            smoothing_s: 0.5,
+            max_zoom: 1.3,
+            fps: 25.0,
+            video_width: 3840.0,
+            video_height: 2160.0,
+            first_frame: -1,
+            last_frame: -1,
+            focal_length_mm: 0.0,
+        };
+        let path = CString::new("/nonexistent/clip.mp4").unwrap();
+        let h = unsafe { stabilis_open(path.as_ptr(), &params) };
+        assert!(h.is_null());
+        let err = unsafe { CStr::from_ptr(stabilis_last_error()) }.to_string_lossy();
+        assert!(err.contains("cannot be found"), "{err}");
+        assert_eq!(stabilis_last_error_code(), STABILIS_ERROR_FILE);
+    }
+
+    #[test]
+    fn settings_are_brought_into_range() {
+        let params = StabilisParams {
+            smoothing_s: f64::NAN,
+            max_zoom: 50.0,
+            fps: f64::INFINITY,
+            video_width: 3840.0,
+            video_height: 2160.0,
+            first_frame: -1,
+            last_frame: -1,
+            focal_length_mm: -3.0,
+        };
+        let p = params.checked().unwrap();
+        assert_eq!(
+            (p.smoothing_s, p.max_zoom, p.fps, p.focal_length_mm),
+            (0.5, 3.0, 0.0, 0.0)
+        );
+        for (video_width, video_height) in [(0.0, 2160.0), (3840.0, f64::NAN), (1e9, 1e9)] {
+            let odd = StabilisParams {
+                video_width,
+                video_height,
+                ..params
+            };
+            assert!(odd.checked().is_err());
+        }
+    }
+
+    #[test]
+    fn a_picture_of_another_shape_is_refused_with_its_own_code() {
+        let params = |video_width, video_height| StabilisParams {
+            smoothing_s: 0.5,
+            max_zoom: 1.3,
+            fps: 25.0,
+            video_width,
+            video_height,
+            first_frame: -1,
+            last_frame: -1,
+            focal_length_mm: 0.0,
+        };
+        let clip = Some(16.0 / 9.0);
+        assert!(check_shape(clip, &params(1920.0, 1080.0)).is_ok());
+        assert!(check_shape(None, &params(1080.0, 1920.0)).is_ok());
+        let e = check_shape(clip, &params(1080.0, 1920.0)).unwrap_err();
+        assert_eq!(e.code, STABILIS_ERROR_SHAPE);
+    }
+}

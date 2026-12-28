@@ -1,0 +1,7 @@
+{
+    "name": "stabilis-workflow-integration",
+    "version": "@VERSION@",
+    "description": "Keeps the Stabilis effect's crop to the parts of each clip that are on the timeline",
+    "license": "GPL-3.0-or-later",
+    "main": "main.js"
+}
