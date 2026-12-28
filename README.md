@@ -22,7 +22,7 @@ Many Sony cameras record how they moved: the gyro, the position of the sensor, t
 
 ## What you need
 
-- A Mac with Apple silicon and macOS 15 or newer, because Resolve 21.1 needs it. There is code for Intel Macs, but nobody has run it yet.
+- A Mac with Apple silicon and macOS 15 or newer, because Resolve 21.1 needs it. On Intel Macs only the automatic tests have run; nobody has tried it in Resolve there.
 - DaVinci Resolve **21.1 or newer** from the [Blackmagic Design website](https://www.blackmagicdesign.com/products/davinciresolve). Stabilis was tested in Resolve **Studio**. The free edition should run the effect, but not the add-ons that find the used parts of a clip, and it is untested. The Mac App Store edition is untested too.
 - **Original files** from the camera. Proxies and converted copies have no gyro data.
 
