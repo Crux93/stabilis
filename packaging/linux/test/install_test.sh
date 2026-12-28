@@ -24,7 +24,7 @@ check() {  # check FOLDER OWNER: everything is in place, and the scripts are onl
     diff -r "$package/Stabilis.ofx.bundle" "$bundle"
     diff -r "$package/scripts" "$1"
     [[ -z "$(find "$bundle" ! -user root -o ! -perm -044)" ]] || fail "wrong owner or mode in $bundle"
-    [[ -z "$(find "$1" ! -user "$2" -o ! -perm -044)" ]] || fail "wrong owner or mode in $1"
+    [[ -z "$(find "$1" ! -user "$2" -o ! -perm -044)" ]] || { ls -la "$1"; fail "wrong owner or mode in $1"; }
     [[ "$(find "$shared" "$own" -name 'Stabilis*' 2> /dev/null | wc -l)" -eq "$(ls "$package/scripts" | wc -l)" ]] ||
         fail "the scripts are there twice"
 }
@@ -36,6 +36,7 @@ check "$own" "$(id -un)"
 
 echo "== installation over it, with Resolve's folder in /opt"
 as_root mkdir -p "$shared"
+as_root chmod -R u=rwX,go=rX /opt/resolve  # everybody may write to /opt on GitHub's machines
 as_root touch "$bundle/Contents/leftover"  # a file of the earlier version
 "$package/install.sh"
 check "$shared" root

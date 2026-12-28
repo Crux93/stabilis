@@ -240,22 +240,22 @@ mod tests {
 
     #[test]
     fn a_new_version_waits_for_a_pause_between_renders() {
-        let version = |n: usize| format!(r#"{{"files": {{"/a.mp4": {{"ranges": [[0, {n}]]}}}}}}"#);
+        let version = |n: usize| format!(r#"{{"files": {{"a.mp4": {{"ranges": [[0, {n}]]}}}}}}"#);
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
         let mut s = Snapshot::default();
         s.refresh(at(0), || 1, || Some(version(1)));
-        assert_eq!((s.stamp, s.files["/a.mp4"][0]), (1, (0, 1)));
+        assert_eq!((s.stamp, s.files["a.mp4"][0]), (1, (0, 1)));
         // rendering goes on: the changed file has to wait, however long it takes
         for ms in [500, 2000, 3900] {
             s.refresh(at(ms), || 2, || Some(version(2)));
             assert_eq!(s.stamp, 1);
         }
         s.refresh(at(5900), || 2, || Some(version(2)));
-        assert_eq!((s.stamp, s.files["/a.mp4"][0]), (2, (0, 2)));
+        assert_eq!((s.stamp, s.files["a.mp4"][0]), (2, (0, 2)));
         // the file is locked while it is being replaced: nothing changes, and the next pause tries again
         s.refresh(at(9000), || 3, || None);
-        assert_eq!((s.stamp, s.files["/a.mp4"][0]), (2, (0, 2)));
+        assert_eq!((s.stamp, s.files["a.mp4"][0]), (2, (0, 2)));
         // the file was deleted
         s.refresh(at(12000), || 0, || None);
         assert!(s.stamp == 0 && s.files.is_empty());
