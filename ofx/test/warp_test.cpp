@@ -50,7 +50,7 @@ struct Size {
 };
 
 WarpParams params_for(const Size& s) {
-    constexpr int kStep = 16;  // as in the plugin
+    static constexpr int kStep = 16;  // as in the plugin
     const int full_width = (int)std::lround(s.width / s.scale_x), full_height = (int)std::lround(s.height / s.scale_y);
     const auto points = [](int length) { return (length + kStep - 1) / kStep + 2; };
     return {s.width,
