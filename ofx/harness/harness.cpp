@@ -843,13 +843,16 @@ int run(const std::vector<std::string>& args) {
         part("on the Fusion page", {frame, (double)(frame - first), true}, -first, n - first, 0, last - first,
              Crop::part);
         part("the speed changes during the clip", {frame, frame + 20.0}, 0, n - 1, first, last + 20.0, Crop::whole);
-        // The first frame fits a constant speed, a later one does not: the crop stays until a pause
+        // The first frame fits a constant speed, one shortly after it does not: the crop stays. The
+        // plugin takes pictures at most 3 steps apart for playback, however long this program needs
+        // between them
+        const Moment changed(later, frame + 2.0);
         part("the speed changes later", frame, 0, n - 1, first, last, Crop::part);
-        part("a frame of the changed speed", {later, (double)last}, 0, n - 1, first, last, Crop::part);
+        part("a frame of the changed speed", changed, 0, n - 1, first, last, Crop::part);
         std::this_thread::sleep_for(std::chrono::milliseconds(2200));
         // as when a clip is rendered on the Deliver page after it was played
-        part("the first frame after a pause", frame, 0, n - 1, first, last, Crop::whole);
-        part("a frame of the changed speed again", {later, (double)last}, 0, n - 1, first, last, Crop::whole);
+        part("the first frame after a pause", first, 0, n - 1, first, last, Crop::whole);
+        part("a frame of the changed speed again", changed, 0, n - 1, first, last, Crop::whole);
     } else {
         printf("no parts: the frame is too close to an end or to the middle of the file\n");
     }
