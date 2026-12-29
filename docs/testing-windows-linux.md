@@ -9,7 +9,7 @@ Thank you for trying it. The versions for Windows and Linux are test versions. Y
 - whether Resolve loads the effect,
 - on Linux, whether Resolve tells the effect which file and which frame it shows. Without this Stabilis cannot work,
 - whether Resolve tells the effect which part of a clip is on the timeline. If not, the crop is larger than needed,
-- how fast it plays. The effect works on the processor. On GitHub's machines with 4 cores, one UHD frame took about 70 ms on Linux and 126 ms on Windows for the correction alone. Resolve's own work comes on top,
+- how fast it plays. The effect works on the processor. On GitHub's machines with 4 cores, one UHD frame took between 55 and 130 ms for the correction alone, on Linux and on Windows alike. Resolve's own work comes on top,
 - whether files are found on network drives, and in folders whose names have letters such as é, ł or 日.
 
 ## What to try
