@@ -20,8 +20,9 @@
 // the Stabilis workflow integration has written to
 // ~/Library/Application Support/Stabilis/ranges.json; for the whole file if
 // neither is known, or if "whole_file" is on. With range_start…range_end at
-// another value than −1, it is chosen for those file frames. Frames outside the used ones change neither the
-// crop nor the smoothing of the used ones.
+// another value than −1, it is chosen for those file frames, unless
+// "whole_file" is on. Frames outside the used ones change neither the crop nor
+// the smoothing of the used ones.
 // When a clip cannot be stabilized, the picture passes through with a red strip
 // at the top that says why; it shows in renders too, instead of a clip that is
 // silently not stabilized. Without a source file path (effect previews in
@@ -120,7 +121,10 @@ struct Instance {
     int last_error_code = STABILIS_OK;
     Clock::time_point failed_at{};  // when the file could not be read (it is tried again later)
     Clock::time_point rendered_at{};  // the last picture with `clip`, and its time in the host
-    double rendered_time = 0.0;
+    double rendered_time = -1e30;
+    Clock::duration pace = Clock::duration::max();  // between the last two pictures (max: unrelated)
+    bool outdated = false;  // the crop of `clip` was chosen for the wrong part
+    long long ranges_stamp = 0;  // version of the ranges file that `clip` was opened with
     std::string ranges;  // frame ranges last logged (diagnostics)
     std::string render;  // render geometry last logged (diagnostics)
     std::string refusal;  // reason last logged
@@ -323,7 +327,7 @@ OfxStatus describe_in_context(OfxImageEffectHandle effect) {
     ok &= define_int(params, "range_start", "First frame used",
                      "First frame of the source file the zoom is chosen for. -1 in both fields: the part of the clip "
                      "that is on the timeline, and all other parts of the file that the Stabilis window or script "
-                     "noted.",
+                     "noted. No effect while \"Same zoom for the whole file\" is on.",
                      -1, "advanced");
     ok &= define_int(params, "range_end", "Last frame used",
                      "Last frame of the source file the zoom is chosen for. -1 = up to the end of the file.", -1,
@@ -494,11 +498,38 @@ bool is_running(const Instance* inst, double time, Clock::time_point now) {
     return now - inst->rendered_at < std::chrono::seconds(2) || (step > 0.0 && step <= 3.0);
 }
 
-// Opens (or reuses) the engine's clip for the current source and parameters.
-// `stamp` is the ranges file version the clip depends on (0 if it does not), `use` the part of the
-// clip that is on the timeline (null if the host does not say or a range is set).
-const StabilisClip* clip_for(Instance* inst, const std::string& path, const StabilisParams& params, long long stamp,
+// Whether playback goes on after a stop. In a slow render the picture before took long too.
+bool is_resumed(const Instance* inst, Clock::time_point now) {
+    const auto gap = now - inst->rendered_at;
+    return gap >= std::chrono::seconds(2) && gap / 4 > inst->pace;
+}
+
+// Remembers a picture for these two. `started` is when it was asked for: reading a file can take
+// longer than a pause.
+void note_picture(Instance* inst, double time, Clock::time_point started) {
+    const double step = std::abs(time - inst->rendered_time);
+    inst->pace = step == 0.0   ? Clock::duration::zero()
+                 : step <= 3.0 ? started - inst->rendered_at
+                               : Clock::duration::max();
+    inst->rendered_at = Clock::now();
+    inst->rendered_time = time;
+}
+
+// Opens (or reuses) the engine's clip for the current source and parameters. `use` is the part of
+// the clip that is on the timeline (null if the host does not say). It and the ranges file
+// count only if no range is set.
+const StabilisClip* clip_for(Instance* inst, const std::string& path, const StabilisParams& params,
                              const StabilisUse* use, double time) {
+    const auto now = Clock::now();
+    // The crop must not change during playback or in the middle of a render: what has turned out to
+    // be wrong or out of date is corrected at the next pause
+    const bool running = inst->clip && is_running(inst, time, now);
+    constexpr long long kNoRangesFile = -1;
+    const bool automatic = params.first_frame < 0 && params.last_frame < 0;
+    long long stamp = automatic ? stabilis_ranges_stamp() : kNoRangesFile;
+    if (automatic && running && !is_resumed(inst, now) && inst->ranges_stamp != kNoRangesFile)
+        stamp = inst->ranges_stamp;
+    if (!automatic) use = nullptr;
     // Another file may appear at the same path (the next card's C0001.MP4)
     const platform::FileStamp file = platform::file_stamp(path);
     char text[256];
@@ -511,11 +542,9 @@ const StabilisClip* clip_for(Instance* inst, const std::string& path, const Stab
         snprintf(text, sizeof text, "%.17g|%.17g|%.17g|%.17g", use->first, use->last, use->start, use->end);
         key += text;
     }
-    const auto now = Clock::now();
     if (inst->clip && inst->key == key) {
-        // The crop turns out to be chosen for the wrong part. It must not change during playback
-        // or in the middle of a render, so it stays until the next pause
-        if (!use || stabilis_covers(inst->clip, use) || is_running(inst, time, now)) return inst->clip;
+        if (use && !stabilis_covers(inst->clip, use)) inst->outdated = true;
+        if (running || !inst->outdated) return inst->clip;
     } else if (!inst->clip && inst->last_error_code != STABILIS_OK && inst->key.compare(0, settings.size(), settings) == 0) {
         // A refused file is not read again for every frame or trim, one that could not be read
         // (drive not connected yet) after a few seconds
@@ -527,6 +556,8 @@ const StabilisClip* clip_for(Instance* inst, const std::string& path, const Stab
     const StabilisClip* previous = inst->clip;
     inst->clip = stabilis_open(path.c_str(), &params, use);
     inst->key = key;
+    inst->ranges_stamp = stamp;
+    inst->outdated = false;
     const bool same = inst->clip && inst->clip == previous;
     if (previous) stabilis_close(previous);
     const int error = inst->clip ? STABILIS_OK : stabilis_last_error_code();
@@ -713,15 +744,12 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle in_args) {
             params.first_frame = 0;
             params.last_frame = -1;
         }
-        const bool automatic = params.first_frame < 0 && params.last_frame < 0;
         // The crop is chosen with half a second to spare. With a larger offset the motion data comes
         // from other frames than the used ones
         if (std::abs(frame_offset) > 12) told = false;
-        clip = clip_for(inst, path, params, automatic ? stabilis_ranges_stamp() : 0, automatic && told ? &use : nullptr,
-                        time);
-        // After a file was read, which can take longer than the pause that is_running looks for
-        inst->rendered_at = Clock::now();
-        inst->rendered_time = time;
+        const auto started = Clock::now();
+        clip = clip_for(inst, path, params, told ? &use : nullptr, time);
+        note_picture(inst, time, started);
         if (!clip) {
             refused = refusal_text(inst, has_src_frame);
         } else if (has_src_frame && !is_file_frame(effect, src_frame, clip)) {

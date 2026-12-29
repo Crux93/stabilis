@@ -6,20 +6,13 @@ use std::ops::Range;
 use stabilis_core::path::{PathParams, Plan};
 use stabilis_sony::{ClipSummary, OssStatus, SteadyShotMode};
 
-/// How the user writes the timeline ranges file. Resolve has no workflow integrations on Linux.
-const RANGES: &str = if cfg!(target_os = "linux") {
-    "run Workspace > Scripts > Stabilis - Update Ranges on the Edit page"
-} else {
-    "open Workspace > Workflow Integrations > Stabilis"
-};
-
 /// Where the frames that the crop was chosen for come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Source {
     WholeFile,
     /// The host says which part of the clip is on the timeline.
     Clip,
-    /// The whole file, because the part on the timeline needs about the same zoom.
+    /// The whole file, because its crop is as good for the part on the timeline.
     Calm,
     /// The timeline ranges file.
     Timeline,
@@ -97,9 +90,9 @@ impl ClipInfo {
         let count: usize = used.iter().map(ExactSizeIterator::len).sum();
         let chosen = match source {
             Source::WholeFile => format!(
-                "Zoom chosen for the whole file ({frames} frames), because the used part is not known, \
-                 for example when the speed changes during the clip. For the used parts only, \
-                 {RANGES} (Resolve Studio)"
+                "Zoom chosen for the whole file ({frames} frames), because the used part is not known. \
+                 This happens, for example, when the speed changes during the clip or the frame offset \
+                 is above 12. You can enter the frames under Advanced"
             ),
             Source::Calm => format!(
                 "Zoom chosen for the whole file ({frames} frames): the used part needs about the same"
@@ -108,8 +101,9 @@ impl ClipInfo {
                 format!("Zoom chosen for the whole file ({frames} frames)")
             }
             Source::Clip => format!(
-                "Zoom chosen for the used part of this clip ({count} of {frames} frames). Other pieces of \
-                 the file can have another zoom: “Same zoom for the whole file” prevents that"
+                "Zoom chosen for the used part of this clip and half a second around it ({count} of \
+                 {frames} frames). Other pieces of the file can have another zoom: “Same zoom for the \
+                 whole file” prevents that"
             ),
             Source::Timeline => format!(
                 "Zoom chosen for all parts of this file that the Stabilis window or script noted on \

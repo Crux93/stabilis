@@ -30,9 +30,10 @@ Install or update
 If you cut one shot into several pieces, every piece gets the crop it needs. If
 the picture then changes its size at a cut, switch on "Same zoom for the whole
 file" for every piece. Or run the script "Stabilis - Update Ranges" after
-editing (Workspace > Scripts, on the Edit page): it also gives all pieces the
-same crop, and a smaller one. The Stabilis window of the Mac version does not
-exist here, because DaVinci Resolve has no workflow integrations on Linux.
+editing (Workspace > Scripts, on the Edit page). It also gives all pieces the
+same crop. That crop can be smaller than with the switch, because it is chosen
+only for the parts on the timeline. The Stabilis window of the Mac version does
+not exist here, because DaVinci Resolve has no workflow integrations on Linux.
 
 Remove
   Quit DaVinci Resolve and run

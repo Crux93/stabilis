@@ -94,8 +94,9 @@ impl From<ReadError> for Error {
 pub struct StabilisParams {
     pub smoothing_s: f64,
     pub max_zoom: f64,
-    /// Frame rate the host reports; used only when the file does not record its
-    /// own (on the Edit page Resolve reports the timeline's rate, not the clip's).
+    /// Frame rate the host reports. On Resolve's Edit page this is the rate of the timeline, not of
+    /// the clip. It tells which speeds are usual, and stands in for the rate of a file that
+    /// records none.
     pub fps: f64,
     pub video_width: f64,
     pub video_height: f64,
@@ -184,6 +185,9 @@ pub struct StabilisClip {
     height: usize,
     /// File frames the crop was chosen for; around others smoothing gives way to it.
     ranges: Vec<Range<usize>>,
+    file: FileId,
+    /// Frame rate that the host reports.
+    host_fps: f64,
     /// What the user can know about the clip and its plan, a few lines of text.
     description: CString,
 }
@@ -385,13 +389,12 @@ fn open(
     params: &StabilisParams,
     used: Option<&StabilisUse>,
 ) -> Result<Arc<StabilisClip>, Error> {
-    static USED: Findings<FileId> = Findings::new();
     let params = params.checked()?;
     let file = FileId::of(path)?;
     let known = known_files().get(&file).cloned();
     check_shape(known.as_ref().and_then(|k| k.aspect), &params)?;
     let automatic = params.first_frame < 0 && params.last_frame < 0;
-    let recorded = if automatic {
+    let mut recorded = if automatic {
         ranges::recorded(path)
     } else {
         Vec::new()
@@ -414,14 +417,13 @@ fn open(
         .filter(|f| f.is_finite() && *f > 0.0)
         .or(Some(params.fps).filter(|&f| f > 0.0))
         .ok_or("The frame rate of this clip is unknown.")?;
-    let shown = File {
-        count: analysis.model.frame_count(),
-        fps,
-        margin: (fps * 0.5).round() as usize,
-    };
-    let on_timeline = used
-        .filter(|_| automatic)
-        .and_then(|used| USED.used_frames(&analysis_key.0, used, &shown, params.fps));
+    let shown = analysis.shown_file(fps);
+    let used = used.filter(|_| automatic);
+    let on_timeline =
+        used.and_then(|used| USED.used_frames(&analysis_key.0, used, &shown, params.fps));
+    if on_timeline.is_none() && used.is_some_and(|u| is_unknown_to(&recorded, u, shown.margin)) {
+        recorded.clear();
+    }
     let planned = |(frames, source): (Vec<Range<usize>>, Source)| {
         let key = (
             analysis_key.clone(),
@@ -430,7 +432,7 @@ fn open(
             source,
         );
         plans().get(&key, || {
-            StabilisClip::plan(&params, &analysis, fps, &key.2, source)
+            StabilisClip::plan(&params, &analysis_key.0, &analysis, fps, &key.2, source)
         })
     };
     let (frames, source) =
@@ -439,20 +441,49 @@ fn open(
     if source == Source::Clip {
         // Pieces of one shot get the same picture if that costs next to nothing, as on a tripod
         let whole = planned((whole_file(shown.count), Source::Calm))?;
-        if whole.plan.zoom <= clip.plan.zoom * SAME_ZOOM {
+        if is_as_good(&whole.plan, &clip.plan) {
             return Ok(whole);
         }
     }
     Ok(clip)
 }
 
-/// A crop for the whole file is taken if its zoom is at most this much larger than the one for
-/// the used part.
-const SAME_ZOOM: f64 = 1.01;
+/// How the clips play that the host has shown.
+static USED: Findings<FileId> = Findings::new();
+
+/// Whether a piece can have the plan of the whole file instead of its own: the zoom is at most 1%
+/// larger, and nothing in the file reduces the smoothing. Otherwise a jolt that is not on the
+/// timeline would make the used part less steady.
+fn is_as_good(whole: &Plan, piece: &Plan) -> bool {
+    whole.reduced == 0.0 && whole.zoom <= piece.zoom * 1.01
+}
+
+/// Whether the ranges file, which has the pieces `recorded` of this file, does not have the clip
+/// that is rendered. If the clip's speed changes too, nothing tells which part of it is used, and
+/// a crop for the other pieces would be wrong for it.
+fn is_unknown_to(recorded: &[(usize, usize)], used: &StabilisUse, margin: usize) -> bool {
+    let margin = margin as f64;
+    used.is_missing_from(
+        recorded
+            .iter()
+            .map(|&(first, last)| (first as f64 - margin, last as f64 + margin)),
+    )
+}
+
+impl Analysis {
+    fn shown_file(&self, fps: f64) -> File {
+        File {
+            count: self.model.frame_count(),
+            fps,
+            margin: (fps * 0.5).round() as usize,
+        }
+    }
+}
 
 impl StabilisClip {
     fn plan(
         params: &StabilisParams,
+        file: &FileId,
         analysis: &Arc<Analysis>,
         fps: f64,
         frames: &[Range<usize>],
@@ -485,6 +516,8 @@ impl StabilisClip {
             width: params.video_width as usize,
             height: params.video_height as usize,
             ranges: frames.to_vec(),
+            file: file.clone(),
+            host_fps: params.fps,
         })
     }
 }
@@ -596,9 +629,10 @@ pub unsafe extern "C" fn stabilis_open(
 
 /// Whether the crop of a clip that was opened with `used` still fits what the host says in another
 /// render call. If not (0), the frame is used, but the crop was not chosen for it: the speed changes
-/// during the clip, and the first frame did not show it. Open the clip again with this call, but not
-/// before a pause between renders, because the crop changes then. Until then the picture stays
-/// free of empty edges and is only a little less steady.
+/// during the clip, and the first frame did not show it. The engine remembers this for the whole
+/// session. Open the clip again, with any frame, but not before a pause between renders, because the
+/// crop changes then. Until then, shaky frames outside the chosen part are stabilized much less,
+/// and at the edges of a few of them the outermost pixels can be repeated.
 ///
 /// # Safety
 /// `clip` must be a live handle and `used` a valid pointer.
@@ -621,7 +655,12 @@ pub unsafe extern "C" fn stabilis_covers(
         };
         (r.start as f64, last)
     });
-    c_int::from(!used.is_missing_from(spans))
+    if !used.is_missing_from(spans) {
+        return 1;
+    }
+    let shown = clip.analysis.shown_file(clip.fps);
+    USED.used_frames(&clip.file, used, &shown, clip.host_fps);
+    0
 }
 
 /// Releases a handle from `stabilis_open`.
@@ -674,7 +713,9 @@ pub unsafe extern "C" fn stabilis_fps(clip: *const StabilisClip) -> f64 {
 /// Version of the timeline ranges file in use (0 if there is none): a clip
 /// opened with automatic ranges is out of date when this changes. A new version
 /// is taken over only when this has not been called for about 2 s, so call it
-/// for every rendered frame: then a crop never changes during a render.
+/// for every rendered frame: then a crop does not change during a render. If a
+/// single frame can take longer than that, the caller must keep the old version
+/// until the render is over.
 #[unsafe(no_mangle)]
 pub extern "C" fn stabilis_ranges_stamp() -> i64 {
     guarded(0, || Ok(ranges::stamp()))
@@ -892,6 +933,46 @@ mod tests {
                 (vec![expected], Source::Set)
             );
         }
+    }
+
+    #[test]
+    fn a_piece_gets_the_plan_of_the_whole_file_only_if_that_is_as_good() {
+        let plan = |zoom, reduced| Plan {
+            views: Vec::new(),
+            focals: Vec::new(),
+            zoom,
+            reduced,
+        };
+        assert!(is_as_good(&plan(1.05, 0.0), &plan(1.045, 0.0)));
+        assert!(!is_as_good(&plan(1.05, 0.0), &plan(1.03, 0.0)));
+        // Both at the limit: a jolt outside the piece would cost it steadiness
+        assert!(!is_as_good(&plan(1.3, 0.02), &plan(1.295, 0.0)));
+        assert!(!is_as_good(&plan(1.3, 0.02), &plan(1.3, 0.1)));
+    }
+
+    #[test]
+    fn a_clip_that_the_ranges_file_does_not_have_is_recognized() {
+        let shown = |src_frame| StabilisUse {
+            time: 50.0,
+            first: 0.0,
+            last: 99.0,
+            start: 0.0,
+            end: 999.0,
+            src_frame,
+        };
+        let recorded = [(300, 599), (700, 760)];
+        for (frame, unknown) in [
+            (300, false),
+            (290, false),
+            (286, true),
+            (650, true),
+            (773, false),
+        ] {
+            let answer = is_unknown_to(&recorded, &shown(frame), 13);
+            assert_eq!(answer, unknown, "{frame}");
+        }
+        // Without a frame from the host nothing can be said
+        assert!(!is_unknown_to(&recorded, &shown(-1), 13));
     }
 
     #[test]

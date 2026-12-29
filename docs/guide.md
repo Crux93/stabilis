@@ -104,8 +104,8 @@ To use it on many clips, copy one clip and choose **Paste Attributes** with the 
 | **Focal length** | Not a setting. It shows the focal length that Stabilis reads from the file, for example 35 mm. Two numbers, such as 20–25 mm, mean that the lens was zoomed during the recording. "not read yet": it appears when Stabilis draws a frame of the clip. If the text stays, the source file is missing or the effect is not on a camera clip. "not recorded": there is no focal length in the file. If the red strip asks for it, enter it in the next field |
 | **Lens focal length (mm)** | Only for a lens that does not report its focal length, such as a manual lens or a simple adapter. Enter the number on the lens. When the file has a focal length, this field has no effect, and on the Edit page it is hidden. Default: 0 |
 | **Show clip info on the picture** | Draws a dark strip with the camera, the lens, the SteadyShot mode and the chosen zoom. Switch it off before you render, because the strip is rendered too |
-| **Advanced > First / Last frame used** | The frames of the source file the zoom is chosen for. −1 in both: the part of the clip that is on the timeline, and all parts that the Stabilis window or script noted |
-| **Advanced > Frame offset** | Moves the motion data against the picture by some frames. Normally 0 |
+| **Advanced > First / Last frame used** | The frames of the source file the zoom is chosen for. −1 in both: the part of the clip that is on the timeline, and all parts that the Stabilis window or script noted. No effect while **Same zoom for the whole file** is on |
+| **Advanced > Frame offset** | Moves the motion data against the picture by some frames. Normally 0. Above 12 the crop is chosen for the whole file |
 
 **How to choose.** Start with the defaults. If the clip is still restless, raise Smoothing to 1 or 1.5. Switch on the clip info: if it says that smoothing is reduced in many frames, the shake needs more room, and only a higher Max zoom helps. If the crop is too tight for you, lower Max zoom; the strongest moments then stay a little shakier.
 
@@ -132,7 +132,7 @@ There are two ways to give all pieces the same crop:
 - Every few seconds it notes which parts of each file are on the current timeline.
 - Other timelines that used the same file in the last 90 days count too, so a shot looks the same in all of them. A timeline with nearly the whole file, such as a selects timeline, is left out while another one uses the file.
 - After an edit, wait a few seconds before you render. The crop follows the new notes when no picture has been drawn for about two seconds.
-- It does not look inside compound clips, multicam clips and nested timelines. A clip inside a compound clip gets a crop for its own part.
+- It does not look inside compound clips, multicam clips and nested timelines. For a clip inside a compound clip the crop also covers its own part, so it can differ from the crop outside.
 - If you stop using the window, delete its notes, or the crop stays as large as they ask for: quit Resolve and delete the file `ranges.json` ([where it is](#where-the-files-are)).
 
 **On Linux** Resolve cannot open the Stabilis window. Run **Workspace > Scripts > Stabilis - Update Ranges** on the Edit page after editing instead. It does the same once. It is also there on macOS and Windows, if you prefer to do it by hand.
@@ -147,7 +147,11 @@ On the Fusion page an effect gets the whole recorded picture, before the Inspect
 2. On the Edit page select one or more clips.
 3. Choose **Workspace > Scripts > Stabilis - Stabilize Selected**.
 
-The script adds a small Fusion composition to each clip: MediaIn, Stabilis, MediaOut. The crop is chosen for the part between the clip's in and out points. If you trim or slip the clip later, run the script again: we have not tested whether the crop follows by itself. The settings are on the Fusion page. A window shows the result for every clip:
+The script adds a small Fusion composition to each clip: MediaIn, Stabilis, MediaOut. The crop is chosen for the part between the clip's in and out points. If you trim or slip the clip later, run the script again: we have not tested whether the crop follows by itself. The settings are on the Fusion page. A window shows the result for every clip.
+
+If you cut a shot into pieces, every piece gets its own crop here too, and the Stabilis window does not change that. For one crop, switch on **Same zoom for the whole file** in the settings of Stabilis on the Fusion page, for every piece.
+
+The results in the window mean:
 
 - `stabilized`: done.
 - `updated`: the clip already had Stabilis, and only its links were renewed. Running the script again does no harm.
@@ -192,7 +196,7 @@ When a clip cannot be stabilized, the picture stays as it was and a red strip at
 - **Stabilis is not in the Effects list.** Restart Resolve. If it is still missing, look in **DaVinci Resolve > Preferences > System > Video Plugins**. If Stabilis is switched off or marked as failed there, switch it on, save and restart Resolve. On Windows and Linux there is [one more step](#resolve-remembers-a-plugin-that-failed). The Mac App Store edition of Resolve may not load all plugins; use the one from the Blackmagic Design website.
 - **Stabilis is not under Workflow Integrations or Scripts.** These menus need Resolve Studio. The scripts are listed only while the Edit page is open. On Linux there are only the scripts.
 - **The picture moves in a strange way, or wobbles at the edges.** Check [the rules](#rules-for-a-correct-picture), above all the Inspector. Check that the lens did not stabilize by itself. If your camera is not in the [list of tested cameras](../README.md#cameras), please send a [camera report](https://github.com/Hocide/stabilis/issues/new?template=camera-report.yml).
-- **The picture changes its size at a cut.** Switch on **Same zoom for the whole file** for every piece of the shot, or [use the Stabilis window](#the-same-crop-for-all-pieces-of-a-shot).
+- **The picture changes its size at a cut.** Switch on **Same zoom for the whole file** for every piece of the shot. If the effect is on the clip itself and not on the Fusion page, [the Stabilis window](#the-same-crop-for-all-pieces-of-a-shot) helps too.
 - **The crop is larger than you expected.** Switch on **Show clip info on the picture**. It says what the zoom was chosen for. If you use the Stabilis window or the script, another timeline may use a shakier part of the same file. To forget all timelines, quit Resolve and delete `ranges.json` ([where it is](#where-the-files-are)).
 - **The crop did not change after an edit, or it jumps in the middle of a clip.** Resolve is showing old frames from its render cache. Use **Playback > Delete Render Cache > All**. If you use the Stabilis window under Workflow Integrations, also check that it shows the name of your timeline, and stop playback for a moment.
 

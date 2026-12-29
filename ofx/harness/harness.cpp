@@ -793,8 +793,8 @@ int run(const std::vector<std::string>& args) {
 
     // Only ten frames of the clip are on the timeline. The picture must be the one for the crop that
     // the engine then chooses: for these frames and half a second around them, or for the whole file
-    // if that needs hardly more zoom. The frame must be far enough from the ends of the file for all
-    // cases, and not in its middle, where nothing tells which way a clip plays
+    // if that needs hardly more zoom and reduces no smoothing. The frame must be far enough from the
+    // ends of the file for all cases, and not in its middle, where nothing tells which way a clip plays
     host.set_file(clip_path);
     const int file_frames = stabilis_frame_count(clip);
     const int first = frame - 4, last = frame + 5, margin = (int)std::lround(stabilis_fps(clip) / 2);
@@ -807,7 +807,8 @@ int run(const std::vector<std::string>& args) {
     };
     const StabilisClip* whole_crop = planned(0, -1);
     const StabilisClip* part_crop = planned(std::max(first - margin, 0), last + margin);
-    const bool same = stabilis_zoom(whole_crop) <= stabilis_zoom(part_crop) * 1.01;
+    const bool same = stabilis_zoom(whole_crop) <= stabilis_zoom(part_crop) * 1.01 &&
+                      !strstr(stabilis_describe(whole_crop), "reduced in");
     printf("crop for a part: zoom %.4f for %d frames, %.4f for all %d%s\n", stabilis_zoom(part_crop),
            stabilis_analysis_frames(part_crop), stabilis_zoom(whole_crop), file_frames,
            same ? " (used for the part too)" : "");
@@ -846,8 +847,9 @@ int run(const std::vector<std::string>& args) {
         part("the speed changes later", frame, 0, n - 1, first, last, Crop::part);
         part("a frame of the changed speed", {later, (double)last}, 0, n - 1, first, last, Crop::part);
         std::this_thread::sleep_for(std::chrono::milliseconds(2200));
-        part("the same after a pause", {later, (double)last}, 0, n - 1, first, last, Crop::whole);
-        part("the first frame again", frame, 0, n - 1, first, last, Crop::whole);
+        // as when a clip is rendered on the Deliver page after it was played
+        part("the first frame after a pause", frame, 0, n - 1, first, last, Crop::whole);
+        part("a frame of the changed speed again", {later, (double)last}, 0, n - 1, first, last, Crop::whole);
     } else {
         printf("no parts: the frame is too close to an end or to the middle of the file\n");
     }

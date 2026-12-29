@@ -106,7 +106,7 @@ So in this mode the correction of pitch and yaw fades out as the movement gets f
 
 An editor often uses a few seconds of a long recording. The crop should fit those seconds, not the moment when the record button was pressed. Resolve tells an effect in every render call which part of the clip is on the timeline, in the time of the timeline. The engine turns it into file frames, also at another speed or backwards ([resolve-semantics.md](resolve-semantics.md#from-ofx-time-to-file-frames)), widens it by half a second for transitions and small trims, and chooses the crop for it. When the speed changes during the clip, the frames cannot be worked out, and the crop is chosen for the whole recording.
 
-An effect only knows its own clip. If a shot is cut into pieces, each gets a crop of its own. We calculated what that means for 82 handheld recordings, cut into pieces of five seconds (December 2026): the crop of a piece is 7% smaller on average than the one for the whole recording. At 53% of the cuts the zoom changes by more than 1%, at 30% by more than 5%. In calm recordings nothing is gained, so if the whole recording needs at most 1% more zoom than the piece, its crop is taken, and the cuts stay invisible.
+An effect only knows its own clip. If a shot is cut into pieces, each gets a crop of its own. We calculated what that means for 82 handheld recordings, cut into pieces of five seconds (December 2026): the crop of a piece is 7% smaller on average than the one for the whole recording. At 54% of the cuts the zoom changes by more than 1%, at 30% by more than 5%. In calm recordings nothing is gained. So if the whole recording needs at most 1% more zoom than the piece, and nothing in it reduces the smoothing, its crop is taken, and the cuts stay invisible.
 
 "Same zoom for the whole file" always takes the crop of the whole recording. For one crop that fits all pieces together, the Stabilis window under Workspace → Workflow Integrations or the script "Stabilis - Update Ranges" (both need Resolve Studio) writes down all pieces in `~/Library/Application Support/Stabilis/ranges.json`:
 
@@ -114,12 +114,12 @@ An effect only knows its own clip. If a shot is cut into pieces, each gets a cro
 {"version": 1, "files": {"/path/C0001.MP4": {"ranges": [[300, 599], [700, 820]]}}}
 ```
 
-The numbers are the first and last file frame of every piece. The real file has a few more fields, which the engine ignores. The engine then chooses one crop for all pieces of a file. If the part that Resolve names is not among them, because the clip was trimmed since, it is added. The pieces come from all timelines that used the file in the last 90 days, without those that use more than three quarters of it.
+The numbers are the first and last file frame of every piece. The real file has a few more fields, which the engine ignores. The engine then chooses one crop for all pieces of a file. If the part that Resolve names is not among them, because the clip was trimmed since, it is added. The pieces come from all timelines that used the file in the last 90 days, without those that use more than three quarters of it, unless it is the open timeline or the only one.
 
 - **A frame outside the ranges** changes neither the crop nor the smoothing of the used parts. Away from them, stabilization is made weaker where the crop requires it. Right next to a used part, a frame that does not fit has its edge pixels repeated.
 - **A changed file** is taken over only when nothing has been rendered for about two seconds, so that the crop does not change during playback or in the middle of a render.
-- **The crop does not change while a clip plays.** It can happen that the first frames look like a constant speed and a later one shows that the speed changes. The first crop then stays until a pause; frames that it was not made for are stabilized less, so that no empty edges appear.
-- **Frames set by hand** with "First frame used" and "Last frame used" replace all of this.
+- **The crop does not change while a clip plays.** It can happen that the first frames look like a constant speed and a later one shows that the speed changes. The first crop then stays, also when playback goes on after a stop, until the playhead has rested for two seconds and the same frame or one further away is drawn. A render that starts after that has the right crop from its first frame. Until then, frames that the first crop was not made for are stabilized less, and a few of them can have repeated pixels at the edges.
+- **Frames set by hand** with "First frame used" and "Last frame used" replace all of this, except the switch.
 
 The script "Stabilis - Stabilize Selected" (Resolve Studio) works without this file. It puts Stabilis into a Fusion composition on the selected clips and links those two parameters to the clip's in and out points.
 

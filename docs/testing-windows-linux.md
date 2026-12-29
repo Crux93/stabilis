@@ -19,7 +19,7 @@ Use a copy of a project, or a new one, and an original clip from a Sony camera. 
 1. [Install Stabilis](guide.md#install) and start Resolve.
 2. On the Edit page open **Effects > Open FX > Filters** and drag **Stabilis** onto the clip. Not in the list? See [below](#if-stabilis-is-not-in-the-list).
 3. Switch on **Show clip info on the picture** in the Inspector. The dark strip should name your camera and the lens. If there is a red strip, note its text.
-   Cut the clip to a few seconds. The strip should then say that the zoom was chosen for the used part of the clip.
+   Cut the clip to a few seconds. The strip should then say that the zoom was chosen for the used part of the clip, or for the whole file because the used part needs about the same. Both are right. If it says that the used part is not known, please tell us.
 4. Play the clip with the effect on and off. Is it steadier? Does something look wrong? Does Resolve reach the frame rate of the timeline?
 5. Switch the clip info off, render a few seconds and look at the file.
 

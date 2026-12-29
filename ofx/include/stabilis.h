@@ -18,7 +18,8 @@ typedef struct StabilisClip StabilisClip;
 typedef struct StabilisParams {
     double smoothing_s;   // Gaussian smoothing of the camera path, seconds
     double max_zoom;      // largest crop allowed
-    double fps;           // frame rate the host reports; used only if the file records none
+    double fps;           // frame rate the host reports, on Resolve's Edit page that of the timeline:
+                          // tells which speeds are usual, and stands in for a file that records none
     double video_width;   // recorded frame size, pixels
     double video_height;
     int first_frame;      // file frames (inclusive) the framing and crop are chosen for;
@@ -53,9 +54,10 @@ int stabilis_last_error_code(void);
 const StabilisClip* stabilis_open(const char* path, const StabilisParams* params, const StabilisUse* used);
 // Whether the crop of a clip that was opened with `used` still fits what the host says in another
 // render call. If not (0), the frame is used, but the crop was not chosen for it: the speed changes
-// during the clip, and the first frame did not show it. Open the clip again with this call, but not
-// before a pause between renders, because the crop changes then. Until then the picture stays free
-// of empty edges and is only a little less steady.
+// during the clip, and the first frame did not show it. The engine remembers this for the whole
+// session. Open the clip again, with any frame, but not before a pause between renders, because the
+// crop changes then. Until then, shaky frames outside the chosen part are stabilized much less, and
+// at the edges of a few of them the outermost pixels can be repeated.
 int stabilis_covers(const StabilisClip* clip, const StabilisUse* used);
 void stabilis_close(const StabilisClip* clip);
 
@@ -78,7 +80,8 @@ const char* stabilis_recorded_focal_length(const char* path);
 // integration or script; ofx/shell/platform.h lists where it is; 0 if there is none). A clip opened with
 // automatic ranges is out of date when this changes. A new version is taken over only when this
 // has not been called for about 2 s: call it for every rendered frame, so that a crop does not
-// change during a render (it can if single frames take longer than that).
+// change during a render. If a single frame can take longer than that, the caller must keep the old
+// version until the render is over.
 long long stabilis_ranges_stamp(void);
 // Number of file frames the crop was chosen for.
 int stabilis_analysis_frames(const StabilisClip* clip);
