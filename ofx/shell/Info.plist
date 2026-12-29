@@ -20,6 +20,6 @@
 	<key>CFBundleVersion</key>
 	<string>@VERSION@</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright © 2026 Hocide. Free software: GPL-3.0-or-later. Source code: https://github.com/Hocide/stabilis/tree/v@VERSION@</string>
+	<string>Copyright © 2026 Crux93. Free software: GPL-3.0-or-later. Source code: https://github.com/Crux93/stabilis/tree/v@VERSION@</string>
 </dict>
 </plist>

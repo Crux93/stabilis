@@ -142,6 +142,6 @@ Start DaVinci Resolve. On the Edit page open Effects > Open FX > Filters and dra
 Stabilis onto a clip. The scripts are in Workspace > Scripts and need Resolve Studio.
 
 This is a test version: nobody has tried it in DaVinci Resolve on Linux yet.
-Please tell us how it works: https://github.com/Hocide/stabilis/issues
+Please tell us how it works: https://github.com/Crux93/stabilis/issues
 README.txt says what to do if it does not work.
 TEXT

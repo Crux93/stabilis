@@ -1,6 +1,6 @@
 # Contributing to Stabilis
 
-You do not have to write code to help. A [camera report](https://github.com/Hocide/stabilis/issues/new?template=camera-report.yml) is just as useful, because only a few cameras have been tested. With Resolve on Windows or Linux you can help most: [test the versions](docs/testing-windows-linux.md) that nobody has tried yet. For a problem, use the [bug form](https://github.com/Hocide/stabilis/issues/new?template=bug.yml).
+You do not have to write code to help. A [camera report](https://github.com/Crux93/stabilis/issues/new?template=camera-report.yml) is just as useful, because only a few cameras have been tested. With Resolve on Windows or Linux you can help most: [test the versions](docs/testing-windows-linux.md) that nobody has tried yet. For a problem, use the [bug form](https://github.com/Crux93/stabilis/issues/new?template=bug.yml).
 
 The rest of this page is for people who want to change the code. Before a large change, please open an issue first, so that we can agree on the direction. [CLAUDE.md](CLAUDE.md) holds the detailed notes: what was measured, what was tried and did not work, and what Resolve really does. [docs/how-it-works.md](docs/how-it-works.md) explains the method.
 

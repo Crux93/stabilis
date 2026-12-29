@@ -7,7 +7,7 @@ This is a test version: nobody has tried it in DaVinci Resolve on Linux yet. So
 far only automatic tests have run, on Rocky Linux 8 and Ubuntu, without Resolve.
 It works on the processor, not on the graphics card. Please try it on a copy of
 a project, and tell us how it works:
-https://github.com/Hocide/stabilis/issues
+https://github.com/Crux93/stabilis/issues
 
 You need
   - DaVinci Resolve Studio 21.1 or newer from the Blackmagic Design website. The
@@ -53,7 +53,7 @@ If it does not work
      that plugin again, not even a newer version. Without the file it examines
      all plugins again, so this start can take longer.
 
-  Please report every problem: https://github.com/Hocide/stabilis/issues
+  Please report every problem: https://github.com/Crux93/stabilis/issues
   Write what you did and what you saw, the name and version of your Linux, your
   graphics card, the version of Resolve and the first line of this text. Attach
   the log:
@@ -62,8 +62,8 @@ If it does not work
   The log holds the names of your video files and can hold names of folders.
   Look through it before you post it.
 
-Guide: https://github.com/Hocide/stabilis/blob/@REF@/docs/guide.md
-Source code of this version: https://github.com/Hocide/stabilis/tree/@REF@
+Guide: https://github.com/Crux93/stabilis/blob/@REF@/docs/guide.md
+Source code of this version: https://github.com/Crux93/stabilis/tree/@REF@
 
 Stabilis is free software under the GNU GPL, version 3 or later, and comes
 without any warranty. The licenses are in the folder

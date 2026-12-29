@@ -13,8 +13,8 @@
 
 **Test versions for Windows and Linux**
 
-- Stabilis now also comes for Windows 10 and 11 and for Linux. These versions were built and tested without Resolve, and nobody has tried them in Resolve yet. Use a copy of your project, and [tell us how it goes](https://github.com/Hocide/stabilis/issues/new?template=test-report.yml), good or bad.
-- They work on the processor, not on the graphics card. 4K will probably play slower than real time. [The guide](https://github.com/Hocide/stabilis/blob/main/docs/guide.md#slow-playback-on-windows-and-linux) says what helps.
+- Stabilis now also comes for Windows 10 and 11 and for Linux. These versions were built and tested without Resolve, and nobody has tried them in Resolve yet. Use a copy of your project, and [tell us how it goes](https://github.com/Crux93/stabilis/issues/new?template=test-report.yml), good or bad.
+- They work on the processor, not on the graphics card. 4K will probably play slower than real time. [The guide](https://github.com/Crux93/stabilis/blob/main/docs/guide.md#slow-playback-on-windows-and-linux) says what helps.
 - Linux needs Resolve Studio. The Stabilis window does not exist there; the script "Stabilis - Update Ranges" does the same.
 - The installer for Windows is not signed, so Windows asks you to allow it. Smart App Control in Windows 11 can block it.
 

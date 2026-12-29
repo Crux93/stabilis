@@ -3,22 +3,22 @@
 **Free video stabilization for DaVinci Resolve on the Mac, with test versions for Windows and Linux. It uses the gyro data that Sony cameras save in their clips.**
 
 <p align="center">
-  <a href="https://github.com/Hocide/stabilis/releases/latest/download/Stabilis.pkg"><img src="docs/buttons/download-macos.svg" width="264" height="84" alt="Download Stabilis for macOS, free"></a>
-  <a href="https://github.com/Hocide/stabilis/releases/latest/download/Stabilis-Windows.exe"><img src="docs/buttons/download-windows.svg" width="264" height="84" alt="Download Stabilis for Windows, free test version"></a>
-  <a href="https://github.com/Hocide/stabilis/releases/latest/download/Stabilis-Linux.tar.gz"><img src="docs/buttons/download-linux.svg" width="264" height="84" alt="Download Stabilis for Linux, free test version"></a>
+  <a href="https://github.com/Crux93/stabilis/releases/latest/download/Stabilis.pkg"><img src="docs/buttons/download-macos.svg" width="264" height="84" alt="Download Stabilis for macOS, free"></a>
+  <a href="https://github.com/Crux93/stabilis/releases/latest/download/Stabilis-Windows.exe"><img src="docs/buttons/download-windows.svg" width="264" height="84" alt="Download Stabilis for Windows, free test version"></a>
+  <a href="https://github.com/Crux93/stabilis/releases/latest/download/Stabilis-Linux.tar.gz"><img src="docs/buttons/download-linux.svg" width="264" height="84" alt="Download Stabilis for Linux, free test version"></a>
 </p>
 <p align="center">
   Nobody has tried the Windows and Linux versions in Resolve yet. <a href="#windows-and-linux-please-help-to-test">Please help to test them</a>.
 </p>
 <p align="center">
-  <a href="#install">How to install</a> · <a href="docs/guide.md">Guide</a> · <a href="#problems-and-ideas">Problems and ideas</a> · <a href="https://github.com/Hocide/stabilis/releases">All versions</a>
+  <a href="#install">How to install</a> · <a href="docs/guide.md">Guide</a> · <a href="#problems-and-ideas">Problems and ideas</a> · <a href="https://github.com/Crux93/stabilis/releases">All versions</a>
 </p>
 
 Many Sony cameras record how they moved: the gyro, the position of the sensor, the part of the sensor that was read, and the lens. Stabilis reads this data straight from your original file and steadies the picture inside Resolve. There is nothing to export and nothing to track.
 
 ![Chart: the picture of a handheld clip jumps up and down by hundreds of pixels; with Stabilis it follows a smooth curve](docs/movement.svg)
 
-> Stabilis is young. It was tested with three cameras, on one Mac. Please try it on copies of your projects first, and [tell us how it works with your camera](https://github.com/Hocide/stabilis/issues/new?template=camera-report.yml).
+> Stabilis is young. It was tested with three cameras, on one Mac. Please try it on copies of your projects first, and [tell us how it works with your camera](https://github.com/Crux93/stabilis/issues/new?template=camera-report.yml).
 
 ## What it does
 
@@ -45,23 +45,23 @@ Save your work and quit DaVinci Resolve first.
 
 **macOS**
 
-1. **[Download Stabilis.pkg](https://github.com/Hocide/stabilis/releases/latest/download/Stabilis.pkg)** and open it. The first time, macOS says that it cannot check the file: click **Done**.
+1. **[Download Stabilis.pkg](https://github.com/Crux93/stabilis/releases/latest/download/Stabilis.pkg)** and open it. The first time, macOS says that it cannot check the file: click **Done**.
 2. Open **System Settings > Privacy & Security**, scroll down to the message about Stabilis and click **Open Anyway**.
 3. Follow the installer, then start Resolve.
 
 **Windows** (test version)
 
-1. **[Download Stabilis-Windows.exe](https://github.com/Hocide/stabilis/releases/latest/download/Stabilis-Windows.exe)** and open it. If you see "Windows protected your PC", click **More info > Run anyway**.
+1. **[Download Stabilis-Windows.exe](https://github.com/Crux93/stabilis/releases/latest/download/Stabilis-Windows.exe)** and open it. If you see "Windows protected your PC", click **More info > Run anyway**.
 2. Follow the installer, then start Resolve.
 
 On a computer where Smart App Control is on, Windows 11 can [block Stabilis](docs/guide.md#if-windows-blocks-stabilis).
 
 **Linux** (test version)
 
-1. **[Download Stabilis-Linux.tar.gz](https://github.com/Hocide/stabilis/releases/latest/download/Stabilis-Linux.tar.gz)** and unpack it.
+1. **[Download Stabilis-Linux.tar.gz](https://github.com/Crux93/stabilis/releases/latest/download/Stabilis-Linux.tar.gz)** and unpack it.
 2. Open a terminal in the unpacked folder and run `./install.sh`. Then start Resolve.
 
-macOS and Windows ask because the installers have no paid signature. The [release page](https://github.com/Hocide/stabilis/releases/latest) shows checksums, so you can [check your download](docs/guide.md#check-the-download).
+macOS and Windows ask because the installers have no paid signature. The [release page](https://github.com/Crux93/stabilis/releases/latest) shows checksums, so you can [check your download](docs/guide.md#check-the-download).
 
 To update, install the new version the same way. [How to uninstall](docs/guide.md#uninstall)
 
@@ -75,7 +75,7 @@ These versions are new. GitHub's machines build and test them without Resolve: a
 [What to try](docs/testing-windows-linux.md) is a short list. Please tell us the result, good or bad:
 
 <p align="center">
-  <a href="https://github.com/Hocide/stabilis/issues/new?template=test-report.yml"><img src="docs/buttons/test.svg" width="302" height="46" alt="Report a Windows or Linux test"></a>
+  <a href="https://github.com/Crux93/stabilis/issues/new?template=test-report.yml"><img src="docs/buttons/test.svg" width="302" height="46" alt="Report a Windows or Linux test"></a>
 </p>
 
 ## Use
@@ -112,7 +112,7 @@ The [guide](docs/guide.md) explains everything else.
 | A7S III | Standard | measured on one clip with a manual lens |
 | A7C II | Active | measured on one clip |
 
-Other Sony cameras that record gyro data should open, but **nobody has tested them**. Gyroflow's [camera list](https://docs.gyroflow.xyz/app/getting-started/supported-cameras/sony) is a good guide to which ones do. Your [camera report](https://github.com/Hocide/stabilis/issues/new?template=camera-report.yml) helps, also when everything works.
+Other Sony cameras that record gyro data should open, but **nobody has tested them**. Gyroflow's [camera list](https://docs.gyroflow.xyz/app/getting-started/supported-cameras/sony) is a good guide to which ones do. Your [camera report](https://github.com/Crux93/stabilis/issues/new?template=camera-report.yml) helps, also when everything works.
 
 **These clips cannot be stabilized this way,** because the camera leaves the gyro data out:
 
@@ -146,9 +146,9 @@ If a clip stays shaky, read the red strip on the picture first: it names the cau
 Does that not help, or do you have an idea? Each button opens a short form. You need a free GitHub account, and what you write is public.
 
 <p align="center">
-  <a href="https://github.com/Hocide/stabilis/issues/new?template=bug.yml"><img src="docs/buttons/problem.svg" width="194" height="46" alt="Report a problem"></a>
-  <a href="https://github.com/Hocide/stabilis/issues/new?template=idea.yml"><img src="docs/buttons/idea.svg" width="184" height="46" alt="Suggest an idea"></a>
-  <a href="https://github.com/Hocide/stabilis/issues/new?template=camera-report.yml"><img src="docs/buttons/camera.svg" width="212" height="46" alt="Report your camera"></a>
+  <a href="https://github.com/Crux93/stabilis/issues/new?template=bug.yml"><img src="docs/buttons/problem.svg" width="194" height="46" alt="Report a problem"></a>
+  <a href="https://github.com/Crux93/stabilis/issues/new?template=idea.yml"><img src="docs/buttons/idea.svg" width="184" height="46" alt="Suggest an idea"></a>
+  <a href="https://github.com/Crux93/stabilis/issues/new?template=camera-report.yml"><img src="docs/buttons/camera.svg" width="212" height="46" alt="Report your camera"></a>
 </p>
 
 ## For developers

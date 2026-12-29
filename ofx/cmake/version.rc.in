@@ -16,11 +16,11 @@ BEGIN
     BEGIN
         BLOCK "040904B0"  // English, Unicode
         BEGIN
-            VALUE "CompanyName", "Hocide"
+            VALUE "CompanyName", "Crux93"
             VALUE "FileDescription", "Stabilis, an OpenFX plugin for DaVinci Resolve"
             VALUE "FileVersion", "@PROJECT_VERSION@"
             VALUE "InternalName", "Stabilis"
-            VALUE "LegalCopyright", "Copyright (C) 2026 Hocide. Free software: GPL-3.0-or-later. Source code: https://github.com/Hocide/stabilis/tree/v@PROJECT_VERSION@"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Crux93. Free software: GPL-3.0-or-later. Source code: https://github.com/Crux93/stabilis/tree/v@PROJECT_VERSION@"
             VALUE "OriginalFilename", "Stabilis.ofx"
             VALUE "ProductName", "Stabilis"
             VALUE "ProductVersion", "@PROJECT_VERSION@"

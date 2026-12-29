@@ -8,13 +8,13 @@ You need DaVinci Resolve 21.1 or newer from the [Blackmagic Design website](http
 
 The versions for **Windows and Linux are test versions**: they were built and tested without Resolve, and nobody has tried them in Resolve yet. Use a copy of your project. [What to try, and what to tell us](testing-windows-linux.md).
 
-Older versions are on the [releases page](https://github.com/Hocide/stabilis/releases).
+Older versions are on the [releases page](https://github.com/Crux93/stabilis/releases).
 
 ### macOS
 
 You need a Mac with Apple silicon and macOS 15 or newer. A later version of Resolve may ask for a newer macOS.
 
-1. [Download Stabilis.pkg](https://github.com/Hocide/stabilis/releases/latest/download/Stabilis.pkg).
+1. [Download Stabilis.pkg](https://github.com/Crux93/stabilis/releases/latest/download/Stabilis.pkg).
 2. Open the downloaded file and follow the installer. It asks for the password of your Mac, because Resolve's plugins are in a folder for all users.
 3. Start Resolve.
 
@@ -32,7 +32,7 @@ The button is there for about an hour after the warning. If you do not see it, o
 
 You need 64-bit Windows 10 or 11.
 
-1. [Download Stabilis-Windows.exe](https://github.com/Hocide/stabilis/releases/latest/download/Stabilis-Windows.exe).
+1. [Download Stabilis-Windows.exe](https://github.com/Crux93/stabilis/releases/latest/download/Stabilis-Windows.exe).
 2. Open the downloaded file and allow it to make changes to your device. Resolve's plugins are in a folder for all users, so you need the rights of an administrator.
 3. Follow the installer, then start Resolve.
 
@@ -48,7 +48,7 @@ The installer has no paid signature, so Windows does not know it.
 
 You need DaVinci Resolve **Studio**: the free edition for Linux does not open the H.264 and H.265 files of these cameras. The computer needs a 64-bit Intel or AMD processor and glibc 2.28 or newer. Rocky Linux 8, Ubuntu 20.04 and newer versions of both have it.
 
-1. [Download Stabilis-Linux.tar.gz](https://github.com/Hocide/stabilis/releases/latest/download/Stabilis-Linux.tar.gz).
+1. [Download Stabilis-Linux.tar.gz](https://github.com/Crux93/stabilis/releases/latest/download/Stabilis-Linux.tar.gz).
 2. Open a terminal in the folder with the downloaded file and run these commands. `install.sh` asks for your password if the effect has to go into a system folder.
 
    ```bash
@@ -188,14 +188,14 @@ When a clip cannot be stabilized, the picture stays as it was and a red strip at
 | This clip is rotated | Vertical clips that carry a rotation mark do not work yet |
 | The source file cannot be found | Connect the drive. Stabilis tries again by itself after a few seconds |
 | There is not enough free memory | Windows and Linux only. Reading a long clip takes several gigabytes for a moment. Close other programs; Stabilis then tries again by itself. If that is not enough, restart Resolve |
-| The motion data of this clip is incomplete | Please [report your camera and recording mode](https://github.com/Hocide/stabilis/issues/new?template=camera-report.yml) |
+| The motion data of this clip is incomplete | Please [report your camera and recording mode](https://github.com/Crux93/stabilis/issues/new?template=camera-report.yml) |
 
 ### Other problems
 
-- **Nothing changes and there is no red strip.** Switch on **Show clip info on the picture**. If the strip says that Resolve does not say which file this is, the effect is on a compound clip or something else that is not a camera clip: put it on the clip itself. On Linux nobody knows yet whether Resolve says it at all. If you see this text there on a camera clip, please [send a test report](https://github.com/Hocide/stabilis/issues/new?template=test-report.yml).
+- **Nothing changes and there is no red strip.** Switch on **Show clip info on the picture**. If the strip says that Resolve does not say which file this is, the effect is on a compound clip or something else that is not a camera clip: put it on the clip itself. On Linux nobody knows yet whether Resolve says it at all. If you see this text there on a camera clip, please [send a test report](https://github.com/Crux93/stabilis/issues/new?template=test-report.yml).
 - **Stabilis is not in the Effects list.** Restart Resolve. If it is still missing, look in **DaVinci Resolve > Preferences > System > Video Plugins**. If Stabilis is switched off or marked as failed there, switch it on, save and restart Resolve. On Windows and Linux there is [one more step](#resolve-remembers-a-plugin-that-failed). The Mac App Store edition of Resolve may not load all plugins; use the one from the Blackmagic Design website.
 - **Stabilis is not under Workflow Integrations or Scripts.** These menus need Resolve Studio. The scripts are listed only while the Edit page is open. On Linux there are only the scripts.
-- **The picture moves in a strange way, or wobbles at the edges.** Check [the rules](#rules-for-a-correct-picture), above all the Inspector. Check that the lens did not stabilize by itself. If your camera is not in the [list of tested cameras](../README.md#cameras), please send a [camera report](https://github.com/Hocide/stabilis/issues/new?template=camera-report.yml).
+- **The picture moves in a strange way, or wobbles at the edges.** Check [the rules](#rules-for-a-correct-picture), above all the Inspector. Check that the lens did not stabilize by itself. If your camera is not in the [list of tested cameras](../README.md#cameras), please send a [camera report](https://github.com/Crux93/stabilis/issues/new?template=camera-report.yml).
 - **The picture changes its size at a cut.** Switch on **Same zoom for the whole file** for every piece of the shot. If the effect is on the clip itself and not on the Fusion page, [the Stabilis window](#the-same-crop-for-all-pieces-of-a-shot) helps too.
 - **The crop is larger than you expected.** Switch on **Show clip info on the picture**. It says what the zoom was chosen for. If you use the Stabilis window or the script, another timeline may use a shakier part of the same file. To forget all timelines, quit Resolve and delete `ranges.json` ([where it is](#where-the-files-are)).
 - **The crop did not change after an edit, or it jumps in the middle of a clip.** Resolve is showing old frames from its render cache. Use **Playback > Delete Render Cache > All**. If you use the Stabilis window under Workflow Integrations, also check that it shows the name of your timeline, and stop playback for a moment.
@@ -222,7 +222,7 @@ To open such a folder, enter its path without the name of the file: on a Mac in 
 
 ### Report a problem
 
-[Open an issue](https://github.com/Hocide/stabilis/issues/new/choose) and attach the log, `stabilis.log` ([where it is](#where-the-files-are)). It holds the names of your video files and can hold the names of folders. Look through it before you post it. If there is no log, Resolve has not loaded Stabilis: say so in the report.
+[Open an issue](https://github.com/Crux93/stabilis/issues/new/choose) and attach the log, `stabilis.log` ([where it is](#where-the-files-are)). It holds the names of your video files and can hold the names of folders. Look through it before you post it. If there is no log, Resolve has not loaded Stabilis: say so in the report.
 
 ## Update
 

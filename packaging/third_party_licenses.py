@@ -107,7 +107,7 @@ def main() -> int:
     out.reconfigure(encoding="utf-8")
     out.write("Third-party software in Stabilis\n================================\n\n")
     out.write("Stabilis is licensed under GPL-3.0-or-later (see LICENSE). Source code of this\n"
-              f"version: https://github.com/Hocide/stabilis/tree/{ref}\n\n"
+              f"version: https://github.com/Crux93/stabilis/tree/{ref}\n\n"
               "It contains the following components, each under its own license.\n\n")
     openfx = root / "ofx" / "third_party" / "openfx" / "LICENSE"
     out.write(f"{RULE}\n{GYROFLOW}\n")

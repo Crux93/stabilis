@@ -6,7 +6,7 @@ members = ["crates/core", "crates/sony", "crates/ffi", "crates/cli"]
 version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/Hocide/stabilis"
+repository = "https://github.com/Crux93/stabilis"
 publish = false
 
 [workspace.dependencies]

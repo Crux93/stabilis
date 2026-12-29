@@ -31,7 +31,7 @@ If you have more time:
 
 ## Send the result
 
-Fill in the [test report](https://github.com/Hocide/stabilis/issues/new?template=test-report.yml) and attach the log:
+Fill in the [test report](https://github.com/Crux93/stabilis/issues/new?template=test-report.yml) and attach the log:
 
 - Windows: `%LOCALAPPDATA%\Stabilis\Logs\stabilis.log`
 - Linux: `~/.local/share/Stabilis/Logs/stabilis.log`
