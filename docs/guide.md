@@ -105,7 +105,7 @@ To use it on many clips, copy one clip and choose **Paste Attributes** with the 
 | **Lens focal length (mm)** | Only for a lens that does not report its focal length, such as a manual lens or a simple adapter. Enter the number on the lens. When the file has a focal length, this field has no effect, and on the Edit page it is hidden. Default: 0 |
 | **Show clip info on the picture** | Draws a dark strip with the camera, the lens, the SteadyShot mode and the chosen zoom. Switch it off before you render, because the strip is rendered too |
 | **Advanced > First / Last frame used** | The frames of the source file the zoom is chosen for. −1 in both: the part of the clip that is on the timeline, and all parts that the Stabilis window or script noted. No effect while **Same zoom for the whole file** is on |
-| **Advanced > Frame offset** | Moves the motion data against the picture by some frames. Normally 0. Above 12 the crop is chosen for the whole file |
+| **Advanced > Frame offset** | Moves the motion data against the picture by some frames. Normally 0. Above 12 or below −12 the crop is chosen for the whole file |
 
 **How to choose.** Start with the defaults. If the clip is still restless, raise Smoothing to 1 or 1.5. Switch on the clip info: if it says that smoothing is reduced in many frames, the shake needs more room, and only a higher Max zoom helps. If the crop is too tight for you, lower Max zoom; the strongest moments then stay a little shakier.
 
@@ -130,7 +130,7 @@ There are two ways to give all pieces the same crop:
 **2. The Stabilis window** (Resolve Studio on macOS and Windows). It looks at the whole timeline, so the crop is chosen for all pieces together and for nothing else. Choose **Workspace > Workflow Integrations > Stabilis** once after every start of Resolve. A small window shows what it is watching. You can close it; it keeps working until you quit Resolve.
 
 - Every few seconds it notes which parts of each file are on the current timeline.
-- Other timelines that used the same file in the last 90 days count too, so a shot looks the same in all of them. A timeline with nearly the whole file, such as a selects timeline, is left out while another one uses the file.
+- Other timelines that used the same file in the last 90 days count too, so a shot looks the same in all of them. A timeline with nearly the whole file, such as a selects timeline, is left out while another one uses the file, unless it is the timeline that is open.
 - After an edit, wait a few seconds before you render. The crop follows the new notes when no picture has been drawn for about two seconds.
 - It does not look inside compound clips, multicam clips and nested timelines. For a clip inside a compound clip the crop also covers its own part, so it can differ from the crop outside.
 - If you stop using the window, delete its notes, or the crop stays as large as they ask for: quit Resolve and delete the file `ranges.json` ([where it is](#where-the-files-are)).
@@ -228,7 +228,7 @@ To open such a folder, enter its path without the name of the file: on a Mac in 
 
 Download the new version and [install it](#install) the same way. It replaces the old one. Your projects keep the effect and its settings. Clips can look a little different after an update, because the method gets better. If a project has to stay exactly the same, finish it before you update.
 
-**From 0.2 to 0.3:** the crop is now chosen for the part of each clip that is on the timeline. In 0.2 this happened only with the Stabilis window or script; without them it was chosen for the whole file. If you did not use them, many clips show more of the picture now, and in a handheld shot that is cut into pieces the size of the picture can change at the cuts. To get the old crop back, switch on **Same zoom for the whole file**.
+**From 0.2 to 0.3:** the crop is now chosen for the part of each clip that is on the timeline. In 0.2 this happened only with the Stabilis window or script; without them it was chosen for the whole file. If you did not use them, many clips show more of the picture now, and in a handheld shot that is cut into pieces the size of the picture can change at the cuts. To get the old crop back, switch on **Same zoom for the whole file**. If you use the render cache, delete it once after the update (**Playback > Delete Render Cache > All**).
 
 ## Uninstall
 

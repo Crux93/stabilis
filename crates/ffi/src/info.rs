@@ -91,8 +91,8 @@ impl ClipInfo {
         let chosen = match source {
             Source::WholeFile => format!(
                 "Zoom chosen for the whole file ({frames} frames), because the used part is not known. \
-                 This happens, for example, when the speed changes during the clip or the frame offset \
-                 is above 12. You can enter the frames under Advanced"
+                 This happens, for example, when the speed changes during the clip. You can enter the \
+                 frames under Advanced"
             ),
             Source::Calm => format!(
                 "Zoom chosen for the whole file ({frames} frames): the used part needs about the same"

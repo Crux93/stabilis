@@ -122,7 +122,7 @@ struct Instance {
     Clock::time_point failed_at{};  // when the file could not be read (it is tried again later)
     Clock::time_point rendered_at{};  // the last picture with `clip`, and its time in the host
     double rendered_time = -1e30;
-    Clock::duration pace = Clock::duration::max();  // between the last two pictures (max: unrelated)
+    Clock::duration pace{};  // time between the last two pictures that followed each other
     bool outdated = false;  // the crop of `clip` was chosen for the wrong part
     long long ranges_stamp = 0;  // version of the ranges file that `clip` was opened with
     std::string ranges;  // frame ranges last logged (diagnostics)
@@ -505,12 +505,19 @@ bool is_resumed(const Instance* inst, Clock::time_point now) {
 }
 
 // Remembers a picture for these two. `started` is when it was asked for: reading a file can take
-// longer than a pause.
-void note_picture(Instance* inst, double time, Clock::time_point started) {
+// longer than a pause. `use` may be null.
+void note_picture(Instance* inst, double time, const StabilisUse* use, Clock::time_point started) {
     const double step = std::abs(time - inst->rendered_time);
-    inst->pace = step == 0.0   ? Clock::duration::zero()
-                 : step <= 3.0 ? started - inst->rendered_at
-                               : Clock::duration::max();
+    const auto gap = started - inst->rendered_at;
+    if (step > 0.0 && step <= 3.0) {
+        inst->pace = gap;
+    } else if (step > 0.0 || gap >= std::chrono::seconds(2)) {
+        // A click into the clip or a trim: playback can start here at any time. At the start of the
+        // clip it can also be a slow render, for which Resolve often asks for the first frame twice.
+        // With 5 s, only a gap of more than 20 s counts as a stop there
+        const bool at_start = use && time < use->first + 2.0;
+        inst->pace = at_start ? Clock::duration(std::chrono::seconds(5)) : Clock::duration::zero();
+    }
     inst->rendered_at = Clock::now();
     inst->rendered_time = time;
 }
@@ -720,7 +727,7 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle in_args) {
 
     Instance* inst = instance_of(effect);
     StabilisUse use{};
-    bool told = used_part(effect, time, has_src_frame ? std::max(src_frame, 0) : -1, &use);
+    const bool told = used_part(effect, time, has_src_frame ? std::max(src_frame, 0) : -1, &use);
     if (inst) log_ranges(inst, effect, time, told ? &use : nullptr);
     const int frame_offset = param_int(effect, "frame_offset", time, 0);
     const int frame =
@@ -740,16 +747,16 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle in_args) {
         params.video_height = std::round(height / scale[1]);
         params.first_frame = param_int(effect, "range_start", time, -1);
         params.last_frame = param_int(effect, "range_end", time, -1);
-        if (param_bool(effect, "whole_file", time)) {
+        // The crop is chosen with half a second to spare. With a larger offset the motion data comes
+        // from other frames than the used ones
+        const bool automatic = params.first_frame < 0 && params.last_frame < 0;
+        if (param_bool(effect, "whole_file", time) || (automatic && std::abs(frame_offset) > 12)) {
             params.first_frame = 0;
             params.last_frame = -1;
         }
-        // The crop is chosen with half a second to spare. With a larger offset the motion data comes
-        // from other frames than the used ones
-        if (std::abs(frame_offset) > 12) told = false;
         const auto started = Clock::now();
         clip = clip_for(inst, path, params, told ? &use : nullptr, time);
-        note_picture(inst, time, started);
+        note_picture(inst, time, told ? &use : nullptr, started);
         if (!clip) {
             refused = refusal_text(inst, has_src_frame);
         } else if (has_src_frame && !is_file_frame(effect, src_frame, clip)) {

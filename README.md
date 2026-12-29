@@ -83,7 +83,7 @@ These versions are new. GitHub's machines build and test them without Resolve: a
 1. On the **Edit** page open **Effects > Open FX > Filters** and drag **Stabilis** onto a clip. On the Color page, add it as a node.
 2. Play the clip. If you want it steadier, raise **Smoothing** in the Inspector.
 
-**Did you cut one shot into several pieces?** Every piece gets the crop it needs. In a handheld shot the size of the picture can then change at a cut. If you see that, switch on **Same zoom for the whole file** in the Inspector for every piece. Resolve Studio has [a way with less crop](docs/guide.md#the-same-crop-for-all-pieces-of-a-shot).
+**Did you cut one shot into several pieces?** Every piece gets the crop it needs. In a handheld shot the size of the picture can then change at a cut. If you see that, switch on **Same zoom for the whole file** in the Inspector for every piece. Resolve Studio has [a way that can need less crop](docs/guide.md#the-same-crop-for-all-pieces-of-a-shot).
 
 Three rules keep the result right:
 

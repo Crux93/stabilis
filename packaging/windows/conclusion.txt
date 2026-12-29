@@ -3,7 +3,7 @@ How to use Stabilis
 1. Start DaVinci Resolve. On the Edit page open Effects > Open FX > Filters. Drag Stabilis onto a clip. On the Color page you can add it as a node.
 2. Play the clip. If you want a steadier picture, raise Smoothing in the Inspector. More smoothing can need a larger crop.
 
-One shot cut into several pieces? Every piece gets the crop it needs. If the picture then changes its size at a cut, switch on "Same zoom for the whole file" for every piece. The guide has a way with less crop for Resolve Studio.
+One shot cut into several pieces? Every piece gets the crop it needs. If the picture then changes its size at a cut, switch on "Same zoom for the whole file" for every piece. For Resolve Studio the guide has a way that can need less crop.
 
 A red strip at the top of the picture means that Stabilis cannot stabilize this clip. The strip says why. It is also in the files you render, so fix the cause or remove the effect from that clip.
 

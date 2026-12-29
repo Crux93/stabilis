@@ -6,7 +6,7 @@
 
 - Stabilis now sees which part of a clip is on the timeline and chooses the crop for it. Until now this needed the Stabilis window or a script; without them the crop was chosen for the whole file. For handheld shots the crop is about 7% smaller on average (calculated for pieces of five seconds from 82 recordings).
 - **This changes projects made with 0.2** in which you did not use the Stabilis window or script: many clips show more of the picture, and if a handheld shot is cut into pieces, the size of the picture can change at the cuts. Finish such a project before you update, or use the new switch.
-- New switch: **Same zoom for the whole file**. All pieces of a shot that have it get the same crop, as in 0.2. In Resolve Studio the Stabilis window does the same with less crop.
+- New switch: **Same zoom for the whole file**. All pieces of a shot that have it get the same crop, as in 0.2. In Resolve Studio the Stabilis window does the same and can need less crop.
 - After trimming, delete the render cache if you use it. Resolve keeps the old frames.
 - If the speed changes during a clip, the crop is still chosen for the whole file.
 - This was tested in Resolve Studio on a Mac, not in the free edition.
@@ -21,7 +21,7 @@
 **Smaller changes**
 
 - On a freeze frame, the red strip now says why it does not work.
-- A cut or trim in a very long recording is ready faster.
+- If you use the Stabilis window or a script, the new crop after a cut or trim in a very long recording is ready faster.
 
 ## 0.2.1
 

@@ -631,7 +631,8 @@ pub unsafe extern "C" fn stabilis_open(
 /// render call. If not (0), the frame is used, but the crop was not chosen for it: the speed changes
 /// during the clip, and the first frame did not show it. The engine remembers this for the whole
 /// session. Open the clip again, with any frame, but not before a pause between renders, because the
-/// crop changes then. Until then, shaky frames outside the chosen part are stabilized much less,
+/// crop changes then. (Exception: if the ranges file has only a part of this clip, a frame in that
+/// part gives the old crop again.) Until then, shaky frames outside the chosen part are stabilized much less,
 /// and at the edges of a few of them the outermost pixels can be repeated.
 ///
 /// # Safety
